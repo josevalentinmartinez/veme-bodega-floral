@@ -1,0 +1,70 @@
+/* VeMe Bodega Floral — pastel pink + pastel yellow */
+:root {
+  --pink: #ffd6e7;
+  --pink-deep: #f7a8c8;
+  --pink-dark: #c2185b;
+  --yellow: #fff3b0;
+  --yellow-deep: #ffe066;
+  --ink: #4a2c3a;
+  --muted: #8a6a7a;
+  --card: #fffafc;
+  --line: #f2c6da;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: var(--ink);
+  background: linear-gradient(180deg, #ffe9f3 0%, #fff8e1 100%);
+  min-height: 100vh;
+}
+header {
+  background: linear-gradient(90deg, var(--pink), var(--yellow));
+  padding: 18px 16px 12px; text-align: center; border-bottom: 2px solid var(--pink-deep);
+}
+header h1 { margin: 0; font-size: 1.9rem; color: var(--pink-dark); }
+header p { margin: 4px 0 0; color: var(--muted); }
+.logo { font-size: 2rem; }
+nav { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; padding: 10px; position: sticky; top: 0; background: #fff8e1ee; z-index: 10; }
+nav button {
+  border: 1px solid var(--pink-deep); background: #fff; color: var(--pink-dark);
+  padding: 8px 12px; border-radius: 999px; cursor: pointer; font-weight: 600;
+}
+nav button.active { background: var(--pink-deep); color: #fff; }
+main { max-width: 960px; margin: 0 auto; padding: 12px 14px 60px; }
+section.tab { display: none; }
+section.tab.active { display: block; }
+.card {
+  background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+  padding: 14px; margin: 12px 0; box-shadow: 0 2px 8px #c2185b14;
+}
+.card h2 { margin: 0 0 8px; color: var(--pink-dark); }
+.card h3 { margin: 10px 0 6px; }
+input, select, textarea {
+  width: 100%; padding: 9px 10px; margin: 5px 0; border: 1px solid var(--line);
+  border-radius: 10px; font: inherit; background: #fff;
+}
+button.primary {
+  background: var(--pink-dark); color: #fff; border: none; padding: 10px 16px;
+  border-radius: 999px; cursor: pointer; font-weight: 700;
+}
+button.ghost {
+  background: #fff; border: 1px solid var(--pink-deep); color: var(--pink-dark);
+  padding: 8px 12px; border-radius: 999px; cursor: pointer; font-weight: 600;
+}
+button:disabled { opacity: .5; cursor: not-allowed; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+.flower { border: 1px solid var(--line); border-radius: 12px; padding: 12px; background: #fff; }
+.flower .price { font-weight: 700; color: var(--pink-dark); }
+.badge { display: inline-block; background: var(--yellow-deep); border-radius: 999px; padding: 2px 9px; font-size: .8rem; font-weight: 700; }
+.badge.pink { background: var(--pink); }
+.muted { color: var(--muted); font-size: .9rem; }
+.warn { background: #fff3b0; border: 1px solid #e6c200; border-radius: 10px; padding: 10px; margin: 10px 0; }
+table { width: 100%; border-collapse: collapse; font-size: .92rem; }
+td, th { border-bottom: 1px solid var(--line); padding: 7px 6px; text-align: left; }
+footer { text-align: center; color: var(--muted); padding: 18px; font-size: .9rem; }
+.truck { font-size: 2rem; animation: drive 6s linear infinite; display: inline-block; }
+@keyframes drive { 0% { transform: translateX(-30px); } 100% { transform: translateX(120px); } }
+.moto { font-size: 1.8rem; animation: drive 5s linear infinite; display: inline-block; }
+.nota { border: 1px dashed var(--pink-deep); padding: 12px; border-radius: 10px; background: #fff; }
+@media print { nav, header, footer, .no-print { display: none !important; } body { background: #fff; } }

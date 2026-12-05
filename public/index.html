@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VeMe Bodega Floral — Flores frescas de la mejor calidad</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header>
+  <div class="logo">🌸 VeMe 🌸</div>
+  <h1>Flores frescas de la mejor calidad</h1>
+  <p>Bodega Floral · Mega Plaza Corregidora Norte · Mayoreo y menudeo</p>
+  <p class="muted">Lun–Sáb 8:00–20:00 · Dom 8:00–12:00 · 📲 WhatsApp: <a href="https://wa.me/522296463787">229 646 3787</a> · Facebook: VeMe Bodega Floral</p>
+</header>
+<nav id="tabs">
+  <button data-tab="menudeo" class="active">Menudeo</button>
+  <button data-tab="ramos">Ramos</button>
+  <button data-tab="floreria">Tengo Florería</button>
+  <button data-tab="pedidos">Mis pedidos</button>
+  <button data-tab="bodega">Bodega</button>
+  <button data-tab="personal">Personal</button>
+</nav>
+<main>
+  <section class="tab active" id="tab-menudeo">
+    <div class="card">
+      <h2>🌸 Menudeo — ramos y arreglos</h2>
+      <div class="warn">Pide con mínimo <b>3 horas de anticipación</b> o comunícate con uno de nuestros socios para checar ramos de entrega inmediata.</div>
+      <div class="row"><button class="ghost" id="btn-chat">💬 Checar ramos de entrega inmediata</button></div>
+      <div id="chat-box" style="display:none">
+        <textarea id="chat-first" rows="2" placeholder="Hola, ¿tienen ramos de entrega inmediata?"></textarea>
+        <button class="primary" id="btn-chat-send">Enviar mensaje</button>
+        <div id="chat-list"></div>
+      </div>
+    </div>
+    <div class="card"><h2>Catálogo</h2><div id="catalog" class="grid"></div></div>
+    <div class="card">
+      <h2>Arma tu pedido</h2>
+      <div id="order-form"></div>
+    </div>
+    <div class="card"><span class="moto">🏍️</span> Envíos con costo adicional</div>
+  </section>
+
+  <section class="tab" id="tab-ramos">
+    <div class="card">
+      <h2>💐 Galería de ramos</h2>
+      <p class="muted">Elige una sección para ver los ramos. Cada ramo se puede cotizar.</p>
+      <div id="gallery-sections" class="row"></div>
+      <div id="gallery-items" class="grid"></div>
+    </div>
+  </section>
+
+  <section class="tab" id="tab-floreria">
+    <div class="card">
+      <div class="truck">🚚</div>
+      <p><b>Donde hay flores, siempre hay motivos para florecer</b></p>
+      <h2>Tengo Florería — mayoreo</h2>
+      <div id="floreria-gate"></div>
+      <div id="floreria-form" style="display:none">
+        <p class="muted">Escribe cada flor, cantidad y unidad. Revisa que tu pedido esté completo; para cualquier duda llama al 2296463787.</p>
+        <div id="mayoreo-rows"></div>
+        <div class="row">
+          <button class="ghost" id="btn-add-row">+ Agregar flor</button>
+          <input id="mayoreo-date" type="date" style="max-width:200px">
+        </div>
+        <textarea id="mayoreo-notes" rows="2" placeholder="Notas (opcional)"></textarea>
+        <button class="primary" id="btn-send-mayoreo">Enviar mi lista</button>
+        <div id="mayoreo-result"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="tab" id="tab-pedidos">
+    <div class="card"><h2>Mis pedidos</h2><div id="my-orders"></div></div>
+  </section>
+
+  <section class="tab" id="tab-bodega">
+    <div class="card">
+      <h2>🔐 Bodega — panel del dueño</h2>
+      <div id="owner-auth"></div>
+      <div id="owner-panel" style="display:none">
+        <div class="row">
+          <button class="ghost" data-owner-view="pedidos">Pedidos</button>
+          <button class="ghost" data-owner-view="lista">Lista de compra</button>
+          <button class="ghost" data-owner-view="reparto">Repartición</button>
+          <button class="ghost" data-owner-view="catalogo">Catálogo</button>
+          <button class="ghost" data-owner-view="equipo">Equipo</button>
+          <button class="ghost" data-owner-view="historial">Historial</button>
+          <button class="ghost" data-owner-view="solicitudes">Solicitudes</button>
+        </div>
+        <div id="owner-view"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="tab" id="tab-personal">
+    <div class="card">
+      <h2>👥 Personal</h2>
+      <div id="worker-auth"></div>
+      <div id="worker-panel" style="display:none">
+        <div id="worker-alerts"></div>
+        <div id="worker-schedule"></div>
+        <div id="worker-conversations"></div>
+        <div id="worker-requests"></div>
+      </div>
+    </div>
+  </section>
+</main>
+<footer>
+  VeMe Bodega Floral · Mega Plaza Corregidora Norte, Santiago de Querétaro<br>
+  WhatsApp 229 646 3787 · Facebook: VeMe Bodega Floral · vemebodegafloral.com
+</footer>
+<script src="/app.js"></script>
+</body>
+</html>
