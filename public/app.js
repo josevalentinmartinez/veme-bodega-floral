@@ -34,6 +34,7 @@ const apiOwner = async (path, opts = {}) => {
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (n) => (n == null ? 'Por confirmar' : '$' + Number(n).toFixed(2));
+const fmtQty = (v) => { const n = Number(v); if (!Number.isFinite(n)) return String(v ?? ''); return Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100); };
 const KIND_LABEL = { mayoreo: 'Mayoreo', menudeo: 'Menudeo', arreglo: 'Arreglo' };
 const kindLabel = (k) => KIND_LABEL[k] || k;
 const fmtDateTime = (v) => {
@@ -100,7 +101,7 @@ function renderAuthArea() {
     area.innerHTML = `<span class="auth-chip"><b>${esc(me.name)}</b><span class="badge pink">${badge}</span>
       <button class="ghost" id="btn-logout-top">Salir</button></span>`;
     $('#btn-logout-top').onclick = async () => {
-      try { await api('/api/clients/logout'); } catch { /* ignore */ }
+      try { await api('/api/clients/logout', { method: 'POST' }); } catch { /* ignore */ }
       localStorage.removeItem('veme_client_token'); me = null; location.reload();
     };
   } else {
@@ -432,13 +433,13 @@ function orderCardHTML(o, mine) {
   return `<div class="card" id="order-${o.id}">
     <b>Pedido #${o.id} · ${kindLabel(o.kind)}</b> <span class="${statusChip}">${esc(o.status)}</span>
     <div class="muted">Creado: ${fmtDateTime(o.created_at)} · Entrega: ${fmtDateTime(o.delivery_datetime || o.delivery_date)}</div>
-    <div class="muted">${(o.items || []).map((i) => `${i.qty} ${esc(i.label)}`).join(' · ') || esc(o.description || '')}</div>
+    <div class="muted">${(o.items || []).map((i) => `${fmtQty(i.qty)} ${esc(i.label)}`).join(' · ') || esc(o.description || '')}</div>
     ${o.ramoPhoto ? `<img src="${esc(o.ramoPhoto)}" class="order-photo" alt="Ramo del pedido">` : ''}
     <div class="order-photos" id="photos-${mine ? 'my' : 'own'}-${o.id}"></div>
     ${o.note_sent && o.noteLines && o.noteLines.length ? `<div class="nota-box" id="nota-${o.id}">
       <b>Tu nota de la bodega</b><br>
       <b>🌸 VeMe Bodega Floral</b> · Pedido #${o.id} · ${esc(o.client?.name || '')}<br>
-      ${o.noteLines.map((l) => `<div>${l.qty} × ${esc(l.label)} — $${Number(l.unit_price).toFixed(2)} = $${(l.qty * l.unit_price).toFixed(2)}</div>`).join('')}
+      ${o.noteLines.map((l) => `<div>${fmtQty(l.qty)} × ${esc(l.label)} — $${Number(l.unit_price).toFixed(2)} = $${(l.qty * l.unit_price).toFixed(2)}</div>`).join('')}
       <b>Total a pagar: $${total.toFixed(2)}</b><br><span class="muted">WhatsApp 229 646 3787 · Envíos con costo adicional</span></div>
       <div class="row no-print"><button class="ghost" onclick="copyNota(${o.id})">Copiar nota</button>
       <button class="ghost" onclick="printNota(${o.id})">🖨️ Imprimir nota</button></div>` : '<p class="muted">Nota con precios: por confirmar.</p>'}
@@ -459,7 +460,7 @@ async function loadOrderPhotos(o, scope) {
 function notaText(o) {
   const total = (o.noteLines || []).reduce((s, l) => s + l.qty * l.unit_price, 0);
   return `🌸 VeMe Bodega Floral\nPedido #${o.id} · ${o.client?.name || ''}\n` +
-    (o.noteLines || []).map((l) => `${l.qty} x ${l.label} — $${Number(l.unit_price).toFixed(2)} = $${(l.qty * l.unit_price).toFixed(2)}`).join('\n') +
+    (o.noteLines || []).map((l) => `${fmtQty(l.qty)} x ${l.label} — $${Number(l.unit_price).toFixed(2)} = $${(l.qty * l.unit_price).toFixed(2)}`).join('\n') +
     `\nTotal a pagar: $${total.toFixed(2)}\nWhatsApp 229 646 3787`;
 }
 window.copyNota = async (id) => {
@@ -547,7 +548,7 @@ async function renderOwnerView(view) {
       const may = orders.filter((o) => o.kind === 'mayoreo');
       const men = orders.filter((o) => o.kind !== 'mayoreo');
       const renderList = (list) => list.map((o) => `<div class="card"><b>#${o.id}</b> · ${kindLabel(o.kind)} · ${esc(o.status)} · ${esc(o.client?.shop_name || o.client?.name || '')} · ${esc(o.client?.phone || '')}
-        <div class="muted">${o.items.map((i) => `${i.qty} ${esc(i.label)}`).join(' · ') || esc(o.description || '')}</div>
+        <div class="muted">${o.items.map((i) => `${fmtQty(i.qty)} ${esc(i.label)}`).join(' · ') || esc(o.description || '')}</div>
         <div class="muted">Entrega: ${fmtDateTime(o.delivery_datetime || o.delivery_date)} · ${esc(o.delivery_address || '')} · Recibe: ${esc(o.recipient_name || '')}</div>
         ${o.ramoPhoto ? `<img src="${esc(o.ramoPhoto)}" class="order-photo" alt="Ramo del pedido">` : ''}
         <div class="order-photos" id="photos-own-${o.id}"></div>
@@ -576,14 +577,14 @@ async function renderOwnerView(view) {
       const d = await apiOwner('/api/distribution');
       const byFlower = {};
       d.portions.forEach((p) => { (byFlower[p.label] = byFlower[p.label] || { total: 0, parts: [] }); byFlower[p.label].total += Number(p.qty); byFlower[p.label].parts.push(p); });
-      box.innerHTML = `<h3>Repartición</h3>` + Object.entries(byFlower).map(([label, g]) => `<div class="card"><b>${esc(label)}</b> — total: ${g.total}
-        ${g.parts.map((p) => `<label><input type="checkbox" ${p.handed_out ? 'checked' : ''} onchange="markHanded(${p.order_id},'${esc(p.label)}',this.checked)"> Pedido #${p.order_id} · ${esc(p.client_name)} · ${p.qty} ${esc(p.unit_label)}</label><br>`).join('')}</div>`).join('')
-        + `<h3>VeMe</h3>` + d.vemePortions.map((p) => `<label><input type="checkbox" ${p.handed_out ? 'checked' : ''} onchange="markVemeHanded(${p.id},this.checked)"> ${p.qty} ${esc(p.flower_name)}</label><br>`).join('');
+      box.innerHTML = `<h3>Repartición</h3>` + Object.entries(byFlower).map(([label, g]) => `<div class="card"><b>${esc(label)}</b> — total: ${fmtQty(g.total)}
+        ${g.parts.map((p) => `<label><input type="checkbox" ${p.handed_out ? 'checked' : ''} onchange="markHanded(${p.order_id},'${esc(p.label)}',this.checked)"> Pedido #${p.order_id} · ${esc(p.client_name)} · ${fmtQty(p.qty)} ${esc(p.unit_label)}</label><br>`).join('')}</div>`).join('')
+        + `<h3>VeMe</h3>` + d.vemePortions.map((p) => `<label><input type="checkbox" ${p.handed_out ? 'checked' : ''} onchange="markVemeHanded(${p.id},this.checked)"> ${fmtQty(p.qty)} ${esc(p.flower_name)}</label><br>`).join('');
     } else if (view === 'lista') {
       const l = await apiOwner('/api/purchase-list');
       box.innerHTML = `<h3>Lista de compra</h3><table><tr><th>Flor</th><th>Cantidad</th><th>Pedidos</th></tr>
-        ${l.items.map((i) => `<tr><td>${esc(i.label)}</td><td>${i.qty} ${esc(i.unit_label)}</td><td>${i.orders}</td></tr>`).join('')}</table>
-        <h3>Flores de VeMe</h3>${l.vemeItems.map((i) => `<div>${i.qty} ${esc(i.flower_name)} (${esc(i.unit_label)}) <button class="ghost" onclick="delVemeItem(${i.id})">Quitar</button></div>`).join('')}
+        ${l.items.map((i) => `<tr><td>${esc(i.label)}</td><td>${fmtQty(i.qty)} ${esc(i.unit_label)}</td><td>${i.orders}</td></tr>`).join('')}</table>
+        <h3>Flores de VeMe</h3>${l.vemeItems.map((i) => `<div>${fmtQty(i.qty)} ${esc(i.flower_name)} (${esc(i.unit_label)}) <button class="ghost" onclick="delVemeItem(${i.id})">Quitar</button></div>`).join('')}
         <div class="row"><input id="veme-name" placeholder="Flor" style="max-width:180px"><input id="veme-qty" type="number" value="1" style="max-width:90px"><button class="ghost" id="btn-add-veme">Agregar flor de VeMe</button></div>`;
       $('#btn-add-veme').onclick = async () => {
         await apiOwner('/api/purchase-list/owner-item', { body: { flowerName: $('#veme-name').value, qty: Number($('#veme-qty').value) } });
@@ -632,11 +633,11 @@ window.ownerReply = async (id) => {
   } catch (e) { alert(e.message); }
 };
 window.ownerCloseConv = async (id) => {
-  await apiOwner(`/api/conversations/${id}/close`);
+  await apiOwner(`/api/conversations/${id}/close`, { method: 'POST' });
   renderOwnerView('conversaciones');
 };
 window.setStatus = async (id) => {
-  await apiOwner(`/api/orders/${id}/status`, { body: { status: document.getElementById('st-' + id).value } });
+  await apiOwner(`/api/orders/${id}/status`, { method: 'PATCH', body: { status: document.getElementById('st-' + id).value } });
   renderOwnerView('pedidos');
 };
 window.editNota = async (id) => {
@@ -672,7 +673,7 @@ window.saveFlower = async (id, name) => {
   await apiOwner('/api/flowers', { body: { id, name, mayoreoPrice: Number(document.getElementById('pmay-' + id).value) || null, menudeoPrice: Number(document.getElementById('pmen-' + id).value) || null } });
   alert('Precios guardados.');
 };
-window.toggleWorker = async (id, active) => { await apiOwner(`/api/workers/${id}/active`, { body: { active } }); renderOwnerView('equipo'); };
+window.toggleWorker = async (id, active) => { await apiOwner(`/api/workers/${id}/active`, { method: 'PATCH', body: { active } }); renderOwnerView('equipo'); };
 window.delWorker = async (id, name) => {
   if (!confirm(`¿Eliminar definitivamente a ${name}? Ya no podrá entrar a Personal, pero su nombre queda en el historial.`)) return;
   await apiOwner(`/api/workers/${id}`, { method: 'DELETE' }); renderOwnerView('equipo');
@@ -743,7 +744,7 @@ async function loadWorkerPanel() {
     $('#worker-schedule').innerHTML = `<h3>Pedidos del día</h3>` + (delayedBlocked ? '<div class="warn">Tienes un pedido atrasado: no puedes seleccionar otro hasta entregarlo o cancelarlo con autorización.</div>' : '') +
       Object.entries(groups).map(([day, list]) => `<div class="day-group"><h3>${esc(day)}</h3>` + list.map((o) => `<div class="card"><b>#${o.id}</b> · ${kindLabel(o.kind)} · ${esc(o.status)} · ${esc(o.clientName)} · ${esc(o.clientPhone || '')}
       <span class="countdown">${esc(countdownText(o))}</span>
-      <div class="muted">${o.items.map((i) => `${i.qty} ${esc(i.label)}`).join(' · ') || esc(o.description || '')}</div>
+      <div class="muted">${o.items.map((i) => `${fmtQty(i.qty)} ${esc(i.label)}`).join(' · ') || esc(o.description || '')}</div>
       <div class="muted">Entrega: ${fmtDateTime(o.delivery_datetime || o.delivery_date)} · ${esc(o.delivery_address || '')} · Recibe: ${esc(o.recipient_name || '')}</div>
       ${o.ramoPhoto ? `<img src="${esc(o.ramoPhoto)}" class="order-photo" alt="Ramo del pedido">` : ''}
       <div class="order-photos" id="photos-staff-${o.id}"></div>
@@ -774,7 +775,7 @@ async function loadStaffOrderPhotos(o) {
     } catch { /* foto no disponible */ }
   }
 }
-window.claimOrder = async (id) => { try { await apiStaff(`/api/orders/${id}/claim`); loadWorkerPanel(); } catch (e) { alert(e.message); } };
+window.claimOrder = async (id) => { try { await apiStaff(`/api/orders/${id}/claim`, { method: 'POST' }); loadWorkerPanel(); } catch (e) { alert(e.message); } };
 window.workerStatus = async (id, st) => { try { await apiStaff(`/api/orders/${id}/worker-status`, { body: { status: st } }); loadWorkerPanel(); } catch (e) { alert(e.message); } };
 window.askAuth = async (id) => {
   const reason = prompt('¿Por qué pides autorización? (cancelación o devolución)');
