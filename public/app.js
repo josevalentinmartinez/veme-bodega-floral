@@ -8,7 +8,7 @@ const api = async (path, opts = {}) => {
   const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
   const t = localStorage.getItem('veme_client_token');
   if (t && !opts.noAuth) headers.Authorization = 'Bearer ' + t;
-  const res = await fetch(path, { ...opts, headers, body: opts.body ? JSON.stringify(opts.body) : undefined });
+  const res = await fetch(path, { method: opts.method || (opts.body ? 'POST' : 'GET'), ...opts, headers, body: opts.body ? JSON.stringify(opts.body) : undefined });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'Error');
   return data;
@@ -17,7 +17,7 @@ const apiStaff = async (path, opts = {}) => {
   const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
   const t = localStorage.getItem('veme_staff_token');
   if (t) headers.Authorization = 'Bearer ' + t;
-  const res = await fetch(path, { ...opts, headers, body: opts.body ? JSON.stringify(opts.body) : undefined });
+  const res = await fetch(path, { method: opts.method || (opts.body ? 'POST' : 'GET'), ...opts, headers, body: opts.body ? JSON.stringify(opts.body) : undefined });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'Error');
   return data;
@@ -26,7 +26,7 @@ const apiOwner = async (path, opts = {}) => {
   const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
   const t = localStorage.getItem('veme_owner_token');
   if (t) headers.Authorization = 'Bearer ' + t;
-  const res = await fetch(path, { ...opts, headers, body: opts.body ? JSON.stringify(opts.body) : undefined });
+  const res = await fetch(path, { method: opts.method || (opts.body ? 'POST' : 'GET'), ...opts, headers, body: opts.body ? JSON.stringify(opts.body) : undefined });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'Error');
   return data;
