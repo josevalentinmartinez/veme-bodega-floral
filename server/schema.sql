@@ -82,6 +82,8 @@ CREATE TABLE IF NOT EXISTS gallery_items (
 
 -- Orders. kind: mayoreo | menudeo | arreglo
 -- status: nuevo | confirmado | en_preparacion | listo | entregado | cancelado | devuelto
+-- channel: '' = pedido de la página web; 'Messenger' | 'WhatsApp' | 'Tienda' | 'Otro'
+--   = pedido manual registrado por el dueño en Bodega (llega fuera de la página).
 CREATE TABLE IF NOT EXISTS orders (
   id SERIAL PRIMARY KEY,
   client_id INTEGER NOT NULL REFERENCES clients(id),
@@ -105,6 +107,9 @@ CREATE TABLE IF NOT EXISTS orders (
   note_sent BOOLEAN NOT NULL DEFAULT FALSE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Canal de origen del pedido (solo pedidos manuales lo llevan).
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS channel TEXT NOT NULL DEFAULT '';
 
 CREATE TABLE IF NOT EXISTS order_items (
   id SERIAL PRIMARY KEY,

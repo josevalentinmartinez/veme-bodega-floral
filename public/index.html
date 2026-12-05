@@ -66,9 +66,8 @@
     <nav id="tabs">
       <button data-tab="menudeo" class="active">Menudeo</button>
       <button data-tab="floreria">Tengo Florería</button>
-      <button data-tab="pedidos">Mis pedidos</button>
-      <button data-tab="personal">Personal</button>
-      <button data-tab="bodega">Bodega</button>
+      <!-- "Mis pedidos" solo se muestra cuando hay un cliente con sesión (ver updateNavForAuth en app.js) -->
+      <button data-tab="pedidos" id="tab-btn-pedidos" style="display:none">Mis pedidos</button>
     </nav>
     <div id="auth-area"></div>
   </div>
