@@ -84,11 +84,6 @@ function bindAuth() {
 let flowers = [];
 async function loadCatalog() {
   flowers = (await api('/api/flowers', { noAuth: true })).flowers;
-  $('#catalog').innerHTML = flowers.map((f) => `<div class="flower">
-    <b>${esc(f.name)}</b> <span class="badge pink">${esc(f.unit_label)}</span>
-    <div class="muted">${esc(f.presentation || '')}</div>
-    <div>Mayoreo: <span class="price">${money(f.mayoreo_price)}</span> · Menudeo: <span class="price">${money(f.menudeo_price)}</span></div>
-  </div>`).join('') || '<p class="muted">Catálogo vacío por ahora.</p>';
   renderOrderForm();
 }
 function renderOrderForm() {
