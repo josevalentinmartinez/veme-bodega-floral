@@ -223,23 +223,21 @@ app.get('/api/orders/mine', A.requireClient, asyncH(async (req, res) => {
   res.json({ orders });
 }));
 
-// ---------- manual orders (owner logs orders that arrive outside the website,
+// ---------- manual orders (orders that arrive outside the website,
 // e.g. via Facebook Messenger / WhatsApp / in store) ----------
 // Creates a normal order row + order item + the priced nota lines, so the
 // manual order shows up in Bodega → Pedidos, in Lista de compra /
 // Repartición while active, and in Historial once marked entregado — exactly
 // like a website order. No client account is needed: manual orders hang off
 // a shared "Cliente externo" row; the real client name travels in
-// requester_name / recipient_name and the origin in orders.channel.
-app.post('/api/orders/manual', A.requireOwner, asyncH(async (req, res) => {
-  const b = req.body || {};
+// requester_name / recipient_name, the origin in orders.channel, and who
+// registered it in orders.registered_by.
+async function insertManualOrder(b, registeredBy) {
   const clientName = (b.clientName || '').trim();
   const description = (b.product || b.description || '').trim();
   const channel = (b.channel || '').trim();
   const ramoAmount = Number(b.ramoAmount) || 0;
   const deliveryAmount = Number(b.deliveryAmount) || 0;
-  if (!clientName || !description) return res.status(400).json({ error: 'Cliente y producto son obligatorios' });
-  if (ramoAmount < 0 || deliveryAmount < 0) return res.status(400).json({ error: 'Los montos no pueden ser negativos' });
   const status = b.status === 'entregado' ? 'entregado' : 'nuevo';
 
   let ext = await pool.query("SELECT id FROM clients WHERE phone = '0000000000'");
@@ -252,11 +250,11 @@ app.post('/api/orders/manual', A.requireOwner, asyncH(async (req, res) => {
   }
   const { rows } = await pool.query(
     `INSERT INTO orders (client_id, kind, status, channel, description, delivery_date,
-     recipient_name, requester_name, notes, delivered_at, delivered_by)
-     VALUES ($1,'menudeo',$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
+     recipient_name, requester_name, notes, delivered_at, delivered_by, registered_by)
+     VALUES ($1,'menudeo',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
     [ext.rows[0].id, status, channel, description, b.deliveryDate || null, clientName, clientName,
      (b.notes || '').trim(), status === 'entregado' ? new Date() : null,
-     status === 'entregado' ? 'VeMe (dueño)' : null]
+     status === 'entregado' ? registeredBy : null, registeredBy]
   );
   const order = rows[0];
   await pool.query(
@@ -274,7 +272,35 @@ app.post('/api/orders/manual', A.requireOwner, asyncH(async (req, res) => {
     await pool.query("INSERT INTO note_lines (order_id, label, qty, unit_price) VALUES ($1,'Envío a domicilio',1,$2)",
       [order.id, deliveryAmount]);
   }
-  res.json({ order: await orderWithDetails(order.id) });
+  return orderWithDetails(order.id);
+}
+
+function manualOrderInputError(b) {
+  if (!(b.clientName || '').trim() || !(b.product || b.description || '').trim()) return 'Cliente y producto son obligatorios';
+  if ((Number(b.ramoAmount) || 0) < 0 || (Number(b.deliveryAmount) || 0) < 0) return 'Los montos no pueden ser negativos';
+  return null;
+}
+
+// Owner registers a manual order (Bodega → Pedidos). Same behavior as before.
+app.post('/api/orders/manual', A.requireOwner, asyncH(async (req, res) => {
+  const err = manualOrderInputError(req.body || {});
+  if (err) return res.status(400).json({ error: err });
+  res.json({ order: await insertManualOrder(req.body || {}, 'VeMe (dueño)') });
+}));
+
+// Staff registers a manual order (Personal panel). Same order, same nota,
+// same visibility; the staff member's name is recorded in registered_by
+// (and in delivered_by when created directly as entregado) and the owner
+// is notified so the new order doesn't pass unnoticed.
+app.post('/api/orders/manual-staff', A.requireWorkerOrOwner, asyncH(async (req, res) => {
+  const err = manualOrderInputError(req.body || {});
+  if (err) return res.status(400).json({ error: err });
+  const order = await insertManualOrder(req.body || {}, req.staffName || 'Personal');
+  if (req.worker) {
+    await notifyOwner('pedido_manual', `Pedido manual registrado por ${req.staffName}`,
+      `#${order.id} · ${order.description} · ${order.requester_name || ''} · ${order.channel || ''}`, order.id);
+  }
+  res.json({ order });
 }));
 
 app.get('/api/orders', A.requireOwner, asyncH(async (req, res) => {
