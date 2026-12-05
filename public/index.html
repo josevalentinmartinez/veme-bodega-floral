@@ -7,96 +7,249 @@
 <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-<header>
-  <div class="logo">🌸 VeMe 🌸</div>
-  <h1>Flores frescas de la mejor calidad</h1>
-  <p>Bodega Floral · Av. Corregidora Norte, Mega Plaza #427 interior 45 · Mayoreo y menudeo</p>
-  <p class="muted">Lun–Sáb 8:00–20:00 · Dom 8:00–12:00 · 📲 WhatsApp: <a href="https://wa.me/522296463787">229 646 3787</a> · Facebook: VeMe Bodega Floral</p>
+<!-- SVG symbols: sunflowers, daisies, flower emblem -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <g id="sym-sunflower">
+      <path d="M50 140 C47 112 53 92 50 66" stroke="#4e9a44" stroke-width="5" fill="none" stroke-linecap="round"/>
+      <ellipse cx="34" cy="112" rx="14" ry="7" fill="#5cb85c" transform="rotate(-30 34 112)"/>
+      <g transform="translate(50 44)">
+        <g fill="#ffcf3f">
+          <ellipse rx="9" ry="24" cy="-24"/><ellipse rx="9" ry="24" cy="-24" transform="rotate(45)"/>
+          <ellipse rx="9" ry="24" cy="-24" transform="rotate(90)"/><ellipse rx="9" ry="24" cy="-24" transform="rotate(135)"/>
+          <ellipse rx="9" ry="24" cy="-24" transform="rotate(180)"/><ellipse rx="9" ry="24" cy="-24" transform="rotate(225)"/>
+          <ellipse rx="9" ry="24" cy="-24" transform="rotate(270)"/><ellipse rx="9" ry="24" cy="-24" transform="rotate(315)"/>
+        </g>
+        <circle r="15" fill="#7a4a21"/><circle r="10" fill="#8a5a2b"/>
+      </g>
+    </g>
+    <g id="sym-daisy">
+      <path d="M50 140 C47 112 53 92 50 66" stroke="#4e9a44" stroke-width="5" fill="none" stroke-linecap="round"/>
+      <ellipse cx="66" cy="112" rx="14" ry="7" fill="#5cb85c" transform="rotate(30 66 112)"/>
+      <g transform="translate(50 44)">
+        <g fill="#ffffff" stroke="#f0c3d0" stroke-width="1">
+          <ellipse rx="8" ry="22" cy="-22"/><ellipse rx="8" ry="22" cy="-22" transform="rotate(45)"/>
+          <ellipse rx="8" ry="22" cy="-22" transform="rotate(90)"/><ellipse rx="8" ry="22" cy="-22" transform="rotate(135)"/>
+          <ellipse rx="8" ry="22" cy="-22" transform="rotate(180)"/><ellipse rx="8" ry="22" cy="-22" transform="rotate(225)"/>
+          <ellipse rx="8" ry="22" cy="-22" transform="rotate(270)"/><ellipse rx="8" ry="22" cy="-22" transform="rotate(315)"/>
+        </g>
+        <circle r="11" fill="#ffe066"/>
+      </g>
+    </g>
+    <g id="sym-flower">
+      <g transform="translate(50 50)">
+        <g fill="#e86a92">
+          <ellipse rx="12" ry="26" cy="-24"/><ellipse rx="12" ry="26" cy="-24" transform="rotate(60)"/>
+          <ellipse rx="12" ry="26" cy="-24" transform="rotate(120)"/><ellipse rx="12" ry="26" cy="-24" transform="rotate(180)"/>
+          <ellipse rx="12" ry="26" cy="-24" transform="rotate(240)"/><ellipse rx="12" ry="26" cy="-24" transform="rotate(300)"/>
+        </g>
+        <circle r="13" fill="#ffe066"/>
+      </g>
+    </g>
+  </defs>
+</svg>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">🌸 VeMe</div>
+    <nav id="tabs">
+      <button data-tab="menudeo" class="active">Menudeo</button>
+      <button data-tab="floreria">Tengo Florería</button>
+      <button data-tab="pedidos">Mis pedidos</button>
+      <button data-tab="personal">Personal</button>
+      <button data-tab="bodega">Bodega</button>
+    </nav>
+    <div id="auth-area"></div>
+  </div>
 </header>
-<nav id="tabs">
-  <button data-tab="menudeo" class="active">Menudeo</button>
-  <button data-tab="ramos">Ramos</button>
-  <button data-tab="floreria">Tengo Florería</button>
-  <button data-tab="pedidos">Mis pedidos</button>
-  <button data-tab="bodega">Bodega</button>
-  <button data-tab="personal">Personal</button>
-</nav>
+
 <main>
+  <!-- ============ MENUDEO ============ -->
   <section class="tab active" id="tab-menudeo">
-    <div class="card">
-      <h2>🌸 Menudeo — ramos y arreglos</h2>
-      <div class="warn">Pide con mínimo <b>3 horas de anticipación</b> o comunícate con uno de nuestros socios para checar ramos de entrega inmediata.</div>
-      <div class="row"><button class="ghost" id="btn-chat">💬 Checar ramos de entrega inmediata</button></div>
-      <div id="chat-box" style="display:none">
-        <textarea id="chat-first" rows="2" placeholder="Hola, ¿tienen ramos de entrega inmediata?"></textarea>
-        <button class="primary" id="btn-chat-send">Enviar mensaje</button>
-        <div id="chat-list"></div>
-      </div>
-    </div>
-    <div class="card">
-      <h2>Arma tu pedido</h2>
-      <div id="order-form"></div>
-    </div>
-    <div class="card"><span class="moto">🏍️</span> Envíos con costo adicional</div>
-  </section>
-
-  <section class="tab" id="tab-ramos">
-    <div class="card">
-      <h2>💐 Galería de ramos</h2>
-      <p class="muted">Elige una sección para ver los ramos. Cada ramo se puede cotizar.</p>
-      <div id="gallery-sections" class="row"></div>
-      <div id="gallery-items" class="grid"></div>
-    </div>
-  </section>
-
-  <section class="tab" id="tab-floreria">
-    <div class="card">
-      <div class="truck">🚚</div>
-      <p><b>Donde hay flores, siempre hay motivos para florecer</b></p>
-      <h2>Tengo Florería — mayoreo</h2>
-      <div id="floreria-gate"></div>
-      <div id="floreria-form" style="display:none">
-        <p class="muted">Escribe cada flor, cantidad y unidad. Revisa que tu pedido esté completo; para cualquier duda llama al 2296463787.</p>
-        <div id="mayoreo-rows"></div>
-        <div class="row">
-          <button class="ghost" id="btn-add-row">+ Agregar flor</button>
-          <input id="mayoreo-date" type="date" style="max-width:200px">
+    <div class="hero">
+      <div class="hero-sky">
+        <div class="sun"></div><div class="cloud c1"></div><div class="cloud c2"></div>
+        <div class="hero-flowers">
+          <svg viewBox="0 0 100 140"><use href="#sym-sunflower"/></svg>
+          <svg viewBox="0 0 100 140" style="width:64px;height:96px;margin-bottom:6px"><use href="#sym-daisy"/></svg>
+          <svg viewBox="0 0 100 140" style="width:96px;height:132px"><use href="#sym-sunflower"/></svg>
+          <svg viewBox="0 0 100 140" style="width:58px;height:88px;margin-bottom:10px"><use href="#sym-daisy"/></svg>
+          <svg viewBox="0 0 100 140"><use href="#sym-sunflower"/></svg>
         </div>
-        <textarea id="mayoreo-notes" rows="2" placeholder="Notas (opcional)"></textarea>
-        <button class="primary" id="btn-send-mayoreo">Enviar mi lista</button>
-        <div id="mayoreo-result"></div>
+      </div>
+      <div class="hero-overlay"></div>
+      <div class="hero-content">
+        <div class="hero-logo">🌸<span>VeMe</span></div>
+        <div>
+          <h1>Flores frescas de la mejor calidad</h1>
+          <p class="hero-sub">Av. Corregidora Norte, Mega Plaza #427 interior 45 · Menudeo · Arreglos sobre pedido</p>
+        </div>
       </div>
     </div>
+
+    <div class="garden" id="garden">
+      <div class="garden-row">
+        <div class="g-flower bloom"><svg viewBox="0 0 100 140"><use href="#sym-flower"/></svg></div>
+        <div class="g-flower spin"><svg viewBox="0 0 100 140"><use href="#sym-sunflower"/></svg></div>
+        <div class="g-flower sway"><svg viewBox="0 0 100 140"><use href="#sym-daisy"/></svg></div>
+        <div class="g-flower spin-rev"><svg viewBox="0 0 100 140"><use href="#sym-flower"/></svg></div>
+        <div class="g-flower bloom"><svg viewBox="0 0 100 140"><use href="#sym-sunflower"/></svg></div>
+        <div class="g-flower sway"><svg viewBox="0 0 100 140"><use href="#sym-daisy"/></svg></div>
+      </div>
+      <div class="grass"></div>
+    </div>
+
+    <div class="card" id="gallery-menu">
+      <h2>Menudeo · Ramos y arreglos</h2>
+      <p class="lead">Cada pieza se cotiza por mensaje, sin precios en la página. Elige lo que te interesa y mándanos mensaje para cotizarlo.</p>
+      <h3>Elige lo que te interesa</h3>
+      <div id="gallery-sections" class="sec-grid"></div>
+      <div id="gallery-view" style="display:none"></div>
+    </div>
+
+    <div class="card" id="arreglo-section">
+      <h2>Cotiza tu ramo o pide un arreglo</h2>
+      <div class="amber"><b>Pago anticipado:</b> mínimo unas horas antes de la entrega.</div>
+      <div id="arreglo-form"></div>
+    </div>
+
+    <div class="card" id="entrega-section">
+      <h2>¿Lo necesitas ya? Checa entrega inmediata</h2>
+      <div class="amber">⏰ Pide con mínimo <b>3 horas de anticipación</b> o comunícate con uno de nuestros socios para checar ramos de entrega inmediata.</div>
+      <div id="chat-box"></div>
+      <div id="chat-list"></div>
+    </div>
+
+    <div class="card">
+      <h2>Recomendaciones para que tus flores duren más</h2>
+      <div class="care-grid">
+        <div class="care-card"><span class="ico">✂️</span><b>Corta los tallos en diagonal</b><span class="muted">Así absorben mejor el agua y duran más días frescas.</span></div>
+        <div class="care-card"><span class="ico">💧</span><b>Agua limpia, florero limpio</b><span class="muted">Cambia el agua cada dos días y lava el florero.</span></div>
+        <div class="care-card"><span class="ico">🍃</span><b>Sin hojas bajo el agua</b><span class="muted">Quita las hojas que quedarían sumergidas para que el agua no se pudra.</span></div>
+        <div class="care-card"><span class="ico">🌤️</span><b>Lejos del sol y del calor</b><span class="muted">Guárdalas en un lugar fresco, sin sol directo ni corrientes de aire caliente.</span></div>
+        <div class="care-card"><span class="ico">🍎</span><b>Alejadas de la fruta</b><span class="muted">La fruta madura suelta un gas que marchita las flores más rápido.</span></div>
+        <div class="care-card"><span class="ico">🥀</span><b>Retira las flores marchitas</b><span class="muted">Quítalas en cuanto se marchiten para que las demás sigan frescas.</span></div>
+      </div>
+    </div>
+
+    <div class="moto-banner">
+      <div class="moto-scene">
+        <div class="sun"></div><div class="cloud c1"></div>
+        <div class="moto-road"></div>
+        <div class="moto-drive"><div class="bob">
+          <svg width="230" height="86" viewBox="0 0 230 86" aria-label="Moto de reparto VeMe">
+            <g class="wheel-spin"><circle cx="42" cy="66" r="16" fill="#2b2b3a"/><circle cx="42" cy="66" r="7" fill="#888"/><path d="M42 50v32M26 66h32" stroke="#888" stroke-width="2"/></g>
+            <g class="wheel-spin"><circle cx="188" cy="66" r="16" fill="#2b2b3a"/><circle cx="188" cy="66" r="7" fill="#888"/><path d="M188 50v32M172 66h32" stroke="#888" stroke-width="2"/></g>
+            <path d="M42 66 L80 44 L128 44 L150 66 L188 66" stroke="#bc3a72" stroke-width="7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M128 44 L146 22 L162 22" stroke="#bc3a72" stroke-width="6" fill="none" stroke-linecap="round"/>
+            <circle cx="150" cy="16" r="9" fill="#ffd9a0"/><path d="M143 10 q7 -8 14 0 l0 -4 q-7 -6 -14 0 z" fill="#bc3a72"/>
+            <path d="M146 26 L138 46 L158 46 Z" fill="#46222f"/>
+            <rect x="96" y="18" width="46" height="30" rx="6" fill="#fff" stroke="#f0c3d0"/>
+            <text x="119" y="38" text-anchor="middle" font-size="13" font-weight="900" fill="#bc3a72" font-family="Georgia, serif">VeMe</text>
+            <circle cx="104" cy="14" r="4" fill="#e86a92"/><circle cx="116" cy="12" r="4" fill="#ffe066"/><circle cx="128" cy="14" r="4" fill="#f2a007"/>
+          </svg>
+        </div></div>
+      </div>
+      <div class="moto-caption">
+        <h2>🏍️ Envíos con costo adicional</h2>
+        <p class="muted">Llevamos tu pedido a domicilio con costo extra, que se confirma en la nota junto con el total de tu pedido.</p>
+      </div>
+    </div>
+
+    <div class="card contact-slot"></div>
   </section>
 
+  <!-- ============ TENGO FLORERÍA ============ -->
+  <section class="tab" id="tab-floreria">
+    <p class="eyebrow">Mayoreo · Espacio para florerías</p>
+    <h2 style="font-size:1.8rem;margin:0">Tengo Florería</h2>
+    <p class="lead">Pide tu lista de mayoreo para tu florería. La bodega te manda la nota con los precios finales.</p>
+
+    <div class="truck-banner">
+      <div class="truck-scene">
+        <div class="sun"></div><div class="cloud c1"></div><div class="cloud c2"></div>
+        <div class="truck-road"></div>
+        <div class="truck-drive">
+          <svg width="300" height="96" viewBox="0 0 300 96" aria-label="Camión de reparto VeMe">
+            <rect x="18" y="18" width="150" height="46" rx="6" fill="#fff" stroke="#d9d9d9"/>
+            <rect x="18" y="18" width="150" height="46" rx="6" fill="none" stroke="#ccc"/>
+            <text x="93" y="50" text-anchor="middle" font-size="24" font-weight="900" fill="#bc3a72" font-family="Georgia, serif">🌸 VeMe</text>
+            <circle cx="40" cy="14" r="5" fill="#e86a92"/><circle cx="58" cy="11" r="5" fill="#ffe066"/><circle cx="76" cy="14" r="5" fill="#f2a007"/><circle cx="94" cy="11" r="5" fill="#e86a92"/><circle cx="112" cy="14" r="5" fill="#c084fc"/>
+            <path d="M168 30 h44 l18 20 v14 h-62 z" fill="#bc3a72"/>
+            <rect x="176" y="36" width="26" height="16" rx="3" fill="#bfe3ff"/>
+            <g class="wheel-spin"><circle cx="62" cy="70" r="13" fill="#2b2b3a"/><circle cx="62" cy="70" r="5" fill="#888"/></g>
+            <g class="wheel-spin"><circle cx="132" cy="70" r="13" fill="#2b2b3a"/><circle cx="132" cy="70" r="5" fill="#888"/></g>
+            <g class="wheel-spin"><circle cx="200" cy="70" r="13" fill="#2b2b3a"/><circle cx="200" cy="70" r="5" fill="#888"/></g>
+          </svg>
+        </div>
+      </div>
+      <div class="motto-strip">
+        <div class="mini-logo">🌸</div>
+        <div class="emblem"><svg viewBox="0 0 100 100"><use href="#sym-flower"/></svg></div>
+        <p>Donde hay flores, siempre hay motivos para florecer</p>
+      </div>
+    </div>
+
+    <div class="card" id="floreria-gate"></div>
+    <div class="card" id="floreria-form" style="display:none">
+      <h2>Tu lista</h2>
+      <p class="muted">Escribe cada flor, cantidad y unidad. Revisa que tu pedido esté completo; para cualquier duda llama al 2296463787.</p>
+      <datalist id="flower-suggestions"></datalist>
+      <div id="mayoreo-rows"></div>
+      <div class="row"><button class="ghost" id="btn-add-row">+ Agregar otra flor</button>
+        <input id="mayoreo-date" type="date" style="max-width:200px" placeholder="Fecha en que lo necesitas"></div>
+      <textarea id="mayoreo-notes" rows="2" placeholder="Notas para la bodega (opcional)"></textarea>
+      <button class="primary" id="btn-send-mayoreo" style="width:100%">Enviar mi lista</button>
+      <div id="mayoreo-result"></div>
+      <p class="muted">Sin precios por adelantado: la bodega te manda tu nota con los precios finales.</p>
+      <div class="amber">✅ <b>Recomendación al recibir tu pedido:</b> revisa que tu pedido esté completo. Para cualquier duda llama al 2296463787.<br>
+      <a class="ghost" style="display:inline-block;margin-top:8px;text-decoration:none;background:#25d366;color:#fff;border-color:#25d366" href="https://wa.me/522296463787">WhatsApp 2296463787</a></div>
+    </div>
+
+    <div class="card contact-slot"></div>
+  </section>
+
+  <!-- ============ MIS PEDIDOS ============ -->
   <section class="tab" id="tab-pedidos">
     <div class="card"><h2>Mis pedidos</h2><div id="my-orders"></div></div>
+    <div class="card contact-slot"></div>
   </section>
 
+  <!-- ============ BODEGA ============ -->
   <section class="tab" id="tab-bodega">
     <div class="card">
       <h2>🔐 Bodega — panel del dueño</h2>
+      <div id="owner-alerts"></div>
       <div id="owner-auth"></div>
       <div id="owner-panel" style="display:none">
-        <div class="row">
-          <button class="ghost" data-owner-view="pedidos">Pedidos</button>
-          <button class="ghost" data-owner-view="lista">Lista de compra</button>
-          <button class="ghost" data-owner-view="reparto">Repartición</button>
-          <button class="ghost" data-owner-view="catalogo">Catálogo</button>
-          <button class="ghost" data-owner-view="equipo">Equipo</button>
-          <button class="ghost" data-owner-view="historial">Historial</button>
-          <button class="ghost" data-owner-view="solicitudes">Solicitudes</button>
+        <div class="row"><span id="owner-badge"></span><button class="ghost" id="btn-owner-logout">Salir del modo dueño</button>
+        <button class="ghost" id="btn-owner-notify">🔔 Activar avisos</button></div>
+        <div class="subtabs">
+          <button class="pill active" data-owner-view="pedidos">Pedidos</button>
+          <button class="pill" data-owner-view="historial">Historial</button>
+          <button class="pill" data-owner-view="solicitudes">Solicitudes<span class="count-badge" id="badge-solicitudes" style="display:none"></span></button>
+          <button class="pill" data-owner-view="conversaciones">Conversaciones<span class="count-badge" id="badge-conversaciones" style="display:none"></span></button>
+          <button class="pill" data-owner-view="reparto">Repartición</button>
+          <button class="pill" data-owner-view="lista">Lista de compra</button>
+          <button class="pill" data-owner-view="catalogo">Catálogo y precios</button>
+          <button class="pill" data-owner-view="equipo">Equipo</button>
         </div>
         <div id="owner-view"></div>
       </div>
     </div>
   </section>
 
+  <!-- ============ PERSONAL ============ -->
   <section class="tab" id="tab-personal">
     <div class="card">
       <h2>👥 Personal</h2>
       <div id="worker-auth"></div>
       <div id="worker-panel" style="display:none">
+        <h3 style="margin-top:0">VeMe Bodega Floral · Panel de trabajo / Personal</h3>
+        <div class="row"><span id="worker-chip"></span><button class="ghost" id="btn-worker-logout">Salir del panel</button>
+        <button class="ghost" id="btn-worker-notify">🔔 Avisos del navegador</button></div>
+        <p class="muted">Aquí ves los pedidos del día con fecha y hora. Si un ramo está a menos de 1 hora de salir, te avisamos. Selecciona los ramos ya hechos; si te atrasas en un pedido no puedes seleccionar otro hasta entregarlo o cancelarlo con autorización del dueño.</p>
+        <div id="worker-tiles" class="tiles"></div>
         <div id="worker-alerts"></div>
         <div id="worker-schedule"></div>
         <div id="worker-conversations"></div>
@@ -109,6 +262,25 @@
   VeMe Bodega Floral · Av. Corregidora Norte, Mega Plaza #427 interior 45, Santiago de Querétaro<br>
   WhatsApp 229 646 3787 · Facebook: VeMe Bodega Floral · vemebodegafloral.com
 </footer>
+
+<!-- auth modal -->
+<div class="modal" id="auth-modal">
+  <div class="modal-card">
+    <div class="row" style="justify-content:space-between"><h2 id="auth-title" style="margin:0">Inicia sesión</h2><button class="ghost" id="auth-close">✕</button></div>
+    <p class="muted" id="auth-explain">Cada tipo de cuenta solo puede hacer su tipo de pedido: las cuentas de cliente piden ramos y arreglos; las cuentas Tengo Florería piden mayoreo.</p>
+    <div class="seg" id="auth-type-seg">
+      <button data-type="cliente" class="active">Soy cliente</button>
+      <button data-type="floreria">Tengo Florería</button>
+    </div>
+    <div class="seg" id="auth-mode-seg">
+      <button data-mode="login" class="active">Ya tengo cuenta</button>
+      <button data-mode="register">Soy nuevo</button>
+    </div>
+    <div id="auth-fields"></div>
+    <div id="auth-msg" class="muted"></div>
+  </div>
+</div>
+
 <script src="/app.js"></script>
 </body>
 </html>

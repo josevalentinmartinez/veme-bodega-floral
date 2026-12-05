@@ -1,4 +1,9 @@
 // VeMe Bodega Floral — frontend (vanilla JS, no build step).
+// Port of the original Muse artifact (veme-bodega-floral v19) look and behavior:
+// Menudeo hero + garden + gallery menu + arreglo form + entrega inmediata +
+// care tips + moto banner + contact; Tengo Florería with truck banner;
+// Mis pedidos; Personal; Bodega (8 sub-tabs). No public price catalog:
+// prices are quoted by message and the nota carries the final prices.
 const api = async (path, opts = {}) => {
   const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
   const t = localStorage.getItem('veme_client_token');
@@ -29,6 +34,18 @@ const apiOwner = async (path, opts = {}) => {
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (n) => (n == null ? 'Por confirmar' : '$' + Number(n).toFixed(2));
+const KIND_LABEL = { mayoreo: 'Mayoreo', menudeo: 'Menudeo', arreglo: 'Arreglo' };
+const kindLabel = (k) => KIND_LABEL[k] || k;
+const fmtDateTime = (v) => {
+  if (!v) return 'por definir';
+  const d = new Date(v);
+  return isNaN(d) ? String(v) : d.toLocaleString('es-MX', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+};
+const fmtDate = (v) => {
+  if (!v) return 'por definir';
+  const d = new Date(v);
+  return isNaN(d) ? String(v) : d.toLocaleDateString('es-MX', { day: 'numeric', month: 'short', year: 'numeric' });
+};
 
 // ---------- tabs ----------
 document.querySelectorAll('#tabs button').forEach((b) => {
@@ -41,155 +58,291 @@ document.querySelectorAll('#tabs button').forEach((b) => {
     if (b.dataset.tab === 'bodega') renderOwnerAuth();
     if (b.dataset.tab === 'personal') renderWorkerAuth();
     if (b.dataset.tab === 'floreria') renderFloreriaGate();
+    window.scrollTo({ top: 0 });
   };
 });
+function goTab(tab) { document.querySelector(`#tabs button[data-tab="${tab}"]`).click(); }
 
-// ---------- client auth ----------
+// ---------- garden bloom on scroll ----------
+if ('IntersectionObserver' in window) {
+  const g = $('#garden');
+  if (g) new IntersectionObserver((entries, obs) => {
+    if (entries[0].isIntersecting) { g.classList.add('bloomed'); obs.disconnect(); }
+  }, { threshold: 0.3 }).observe(g);
+} else { const g = $('#garden'); if (g) g.classList.add('bloomed'); }
+
+// ---------- contact section (Menudeo, Florería, Mis pedidos) ----------
+document.querySelectorAll('.contact-slot').forEach((el) => {
+  el.innerHTML = `<h2>Contacto</h2>
+    <p class="lead">¿Tienes dudas o quieres cotizar? Escríbenos, estamos para atenderte.</p>
+    <div class="contact-grid">
+      <a class="contact-card fb" href="#" onclick="return false">
+        <span class="ico">f</span><span><b>VeMe Bodega Floral</b><span>Búscanos en Facebook como VeMe Bodega Floral</span></span>
+      </a>
+      <a class="contact-card wa" href="https://wa.me/522296463787" target="_blank" rel="noopener">
+        <span class="ico">✆</span><span><b>2296463787</b><span>WhatsApp · Lun–Sáb 8:00–20:00 · Dom 8:00–12:00</span></span>
+      </a>
+    </div>
+    <p class="muted" style="margin-top:10px">Teléfono / WhatsApp: 2296463787 · Facebook: VeMe Bodega Floral · Mega Plaza Corregidora Norte</p>`;
+});
+
+// ---------- client auth (modal) ----------
 let me = null;
+let flowers = [];
 async function refreshMe() {
   try { me = (await api('/api/clients/session')).client; } catch { me = null; }
+  renderAuthArea();
 }
-function authFormHTML() {
-  return `<div class="row">
-    <input id="auth-name" placeholder="Nombre completo" style="max-width:220px">
-    <input id="auth-phone" placeholder="Teléfono (WhatsApp)" style="max-width:180px">
-    <input id="auth-pass" type="password" placeholder="Contraseña" style="max-width:160px">
-    <input id="auth-shop" placeholder="Nombre de la florería (solo mayoreo)" style="max-width:220px">
-  </div>
-  <div class="row">
-    <button class="primary" id="btn-register">Crear cuenta</button>
-    <button class="ghost" id="btn-login">Entrar</button>
-  </div><div id="auth-msg" class="muted"></div>`;
+function renderAuthArea() {
+  const area = $('#auth-area');
+  if (me) {
+    const badge = (me.shop_name || '').trim() ? 'Florería' : 'Cliente';
+    area.innerHTML = `<span class="auth-chip"><b>${esc(me.name)}</b><span class="badge pink">${badge}</span>
+      <button class="ghost" id="btn-logout-top">Salir</button></span>`;
+    $('#btn-logout-top').onclick = async () => {
+      try { await api('/api/clients/logout'); } catch { /* ignore */ }
+      localStorage.removeItem('veme_client_token'); me = null; location.reload();
+    };
+  } else {
+    area.innerHTML = `<button class="auth-btn" id="btn-login-top">Iniciar sesión</button>`;
+    $('#btn-login-top').onclick = () => openAuthModal('cliente', 'login');
+  }
 }
-function bindAuth() {
-  $('#btn-register').onclick = async () => {
-    try {
-      const r = await api('/api/clients/register', { body: {
-        name: $('#auth-name').value, phone: $('#auth-phone').value,
-        password: $('#auth-pass').value, shopName: $('#auth-shop').value }, noAuth: true });
-      localStorage.setItem('veme_client_token', r.token); me = r.client;
-      location.reload();
-    } catch (e) { $('#auth-msg').textContent = e.message; }
+let authType = 'cliente';
+let authMode = 'login';
+function openAuthModal(type, mode) {
+  authType = type || 'cliente';
+  authMode = mode || 'login';
+  $('#auth-title').textContent = authType === 'floreria' ? 'Tengo Florería · Inicia sesión' : 'Inicia sesión';
+  renderAuthFields();
+  $('#auth-modal').classList.add('open');
+}
+function closeAuthModal() { $('#auth-modal').classList.remove('open'); }
+$('#auth-close').onclick = closeAuthModal;
+$('#auth-modal').addEventListener('click', (e) => { if (e.target.id === 'auth-modal') closeAuthModal(); });
+document.querySelectorAll('#auth-type-seg button').forEach((b) => {
+  b.onclick = () => {
+    authType = b.dataset.type;
+    document.querySelectorAll('#auth-type-seg button').forEach((x) => x.classList.toggle('active', x === b));
+    $('#auth-title').textContent = authType === 'floreria' ? 'Tengo Florería · Inicia sesión' : 'Inicia sesión';
+    renderAuthFields();
   };
-  $('#btn-login').onclick = async () => {
+});
+document.querySelectorAll('#auth-mode-seg button').forEach((b) => {
+  b.onclick = () => {
+    authMode = b.dataset.mode;
+    document.querySelectorAll('#auth-mode-seg button').forEach((x) => x.classList.toggle('active', x === b));
+    renderAuthFields();
+  };
+});
+function renderAuthFields() {
+  const isReg = authMode === 'register';
+  const isFlor = authType === 'floreria';
+  $('#auth-title').textContent = (isFlor ? 'Tengo Florería · ' : '') + (isReg ? 'Crea tu cuenta' : 'Inicia sesión');
+  $('#auth-explain').textContent = isFlor
+    ? 'Cuenta para florerías: solo puedes pedir mayoreo. Dinos el nombre de tu florería y quién hace los pedidos.'
+    : 'Cuenta de cliente: pide ramos y arreglos. Cada tipo de cuenta solo puede hacer su tipo de pedido.';
+  $('#auth-fields').innerHTML = `
+    ${isFlor && isReg ? `<input id="auth-shop" placeholder="Nombre de la florería">` : ''}
+    ${isReg ? `<input id="auth-name" placeholder="${isFlor ? 'Nombre de quien realiza el pedido' : 'Tu nombre completo'}">` : ''}
+    <input id="auth-phone" placeholder="Número telefónico (WhatsApp)">
+    <input id="auth-pass" type="password" placeholder="Contraseña">
+    <button class="primary" id="btn-auth-go" style="width:100%;margin-top:6px">${isReg ? 'Crear cuenta y entrar' : 'Entrar'}</button>`;
+  $('#btn-auth-go').onclick = async () => {
     try {
-      const r = await api('/api/clients/login', { body: { phone: $('#auth-phone').value, password: $('#auth-pass').value }, noAuth: true });
-      localStorage.setItem('veme_client_token', r.token); me = r.client;
+      const body = {
+        phone: $('#auth-phone').value,
+        password: $('#auth-pass').value,
+        name: document.getElementById('auth-name') ? $('#auth-name').value : undefined,
+        shopName: isFlor ? (document.getElementById('auth-shop') ? $('#auth-shop').value : 'Mi florería') : '',
+      };
+      const r = await api(isReg ? '/api/clients/register' : '/api/clients/login', { body, noAuth: true });
+      localStorage.setItem('veme_client_token', r.token);
+      me = r.client;
+      closeAuthModal();
       location.reload();
     } catch (e) { $('#auth-msg').textContent = e.message; }
   };
 }
 
-// ---------- catalog + menudeo order ----------
-let flowers = [];
+// ---------- catalog data (no public catalog: only datalist + Bodega) ----------
 async function loadCatalog() {
-  flowers = (await api('/api/flowers', { noAuth: true })).flowers;
-  renderOrderForm();
-}
-function renderOrderForm() {
-  const box = $('#order-form');
-  if (!me) { box.innerHTML = '<p>Inicia sesión para pedir.</p>' + authFormHTML(); bindAuth(); return; }
-  if ((me.shop_name || '').trim()) { box.innerHTML = '<p class="muted">Tu cuenta es Tengo Florería: pide mayoreo en esa pestaña.</p>'; return; }
-  box.innerHTML = `
-    <p>Sesión: <b>${esc(me.name)}</b> · <button class="ghost" id="btn-logout">Salir</button></p>
-    <div class="row">
-      <select id="ord-kind" style="max-width:220px">
-        <option value="menudeo">Menudeo</option><option value="arreglo">Ramo / arreglo</option>
-      </select>
-      <input id="ord-date" type="datetime-local" style="max-width:230px">
-    </div>
-    <input id="ord-recipient" placeholder="Nombre de quien recibe">
-    <input id="ord-address" placeholder="Dirección completa de entrega">
-    <textarea id="ord-desc" rows="2" placeholder="Describe tu ramo o arreglo (flores, colores, ocasión)"></textarea>
-    <div id="ord-items"></div>
-    <div class="row"><button class="ghost" id="btn-add-item">+ Agregar flor del catálogo</button></div>
-    <p class="muted">Pago anticipado: mínimo unas horas antes de la entrega.</p>
-    <button class="primary" id="btn-send-order">Enviar pedido</button>
-    <div id="ord-msg"></div>`;
-  $('#btn-logout').onclick = async () => { await api('/api/clients/logout'); localStorage.removeItem('veme_client_token'); location.reload(); };
-  $('#btn-add-item').onclick = () => {
-    const div = document.createElement('div');
-    div.className = 'row';
-    div.innerHTML = `<select class="ord-flower">${flowers.map((f) => `<option value="${f.id}">${esc(f.name)}</option>`).join('')}</select>
-      <input class="ord-qty" type="number" min="1" value="1" style="max-width:90px">`;
-    $('#ord-items').appendChild(div);
-  };
-  $('#btn-send-order').onclick = async () => {
-    try {
-      const items = [...document.querySelectorAll('#ord-items .row')].map((r) => ({
-        flowerId: Number(r.querySelector('.ord-flower').value), qty: Number(r.querySelector('.ord-qty').value) || 1 }));
-      const r = await api('/api/orders', { body: {
-        kind: $('#ord-kind').value, items, deliveryDatetime: $('#ord-date').value || undefined,
-        recipientName: $('#ord-recipient').value, deliveryAddress: $('#ord-address').value,
-        description: $('#ord-desc').value, requesterName: me.name } });
-      $('#ord-msg').innerHTML = `<p><b>¡Pedido enviado!</b> Pedido #${r.order.id}. El dueño te mandará la nota con los precios.</p>`;
-    } catch (e) { $('#ord-msg').textContent = e.message; }
-  };
+  try { flowers = (await api('/api/flowers', { noAuth: true })).flowers; } catch { flowers = []; }
+  const dl = $('#flower-suggestions');
+  if (dl) dl.innerHTML = flowers.map((f) => `<option value="${esc(f.name)}">`).join('');
 }
 
 // ---------- gallery ----------
+let galleryData = { sections: [], items: [] };
 async function loadGallery() {
-  const g = await api('/api/gallery', { noAuth: true });
-  $('#gallery-sections').innerHTML = g.sections.map((s) => `<button class="ghost" data-sec="${esc(s)}">${esc(s)}</button>`).join('');
-  document.querySelectorAll('#gallery-sections button').forEach((b) => {
-    b.onclick = () => {
-      const items = g.items.filter((i) => i.section === b.dataset.sec);
-      $('#gallery-items').innerHTML = items.length ? items.map((i) => `<div class="flower">
-        ${i.photo_url ? `<img src="${esc(i.photo_url)}" style="width:100%;border-radius:10px">` : '<div class="muted">Sin foto aún</div>'}
-        <b>${esc(i.title)}</b><br><button class="ghost" onclick="quoteRamo('${esc(i.title)}')">Enviar mensaje para cotizar</button>
-      </div>`).join('') : '<p class="muted">Aún no hay fotos en esta sección.</p>';
-    };
+  try { galleryData = await api('/api/gallery', { noAuth: true }); } catch { galleryData = { sections: [], items: [] }; }
+  renderGalleryMenu();
+}
+function sectionCount(sec) { return galleryData.items.filter((i) => i.section === sec).length; }
+function renderGalleryMenu() {
+  const box = $('#gallery-sections');
+  $('#gallery-view').style.display = 'none';
+  box.innerHTML = galleryData.sections.map((s) => {
+    const items = galleryData.items.filter((i) => i.section === s);
+    const cover = items.find((i) => i.photo_url);
+    const n = items.length;
+    return `<button class="sec-card" data-sec="${esc(s)}">
+      <span class="sec-cover">${cover ? `<img src="${esc(cover.photo_url)}" alt="${esc(s)}">` : `<span class="soon">Fotos muy pronto</span>`}</span>
+      <h3>${esc(s)}</h3>
+      <p>${esc(sectionBlurb(s))}</p>
+      <span class="go">${n ? `Ver ${n} foto${n === 1 ? '' : 's'} →` : 'Ver sección →'}</span>
+    </button>`;
+  }).join('');
+  box.querySelectorAll('.sec-card').forEach((b) => { b.onclick = () => showGallerySection(b.dataset.sec); });
+}
+function sectionBlurb(s) {
+  return {
+    'Ramos de rosas': 'Rosas frescas en ramos para toda ocasión.',
+    'Ramos de gerberas': 'Gerberas de colores, alegres y frescas.',
+    'Ramos mixtos': 'Mezcla de flores para regalar.',
+    'Arreglos': 'Arreglos florales para tu evento o tu casa.',
+    'Centros de mesa': 'Centros de mesa para eventos y reuniones.',
+    'Ramos XV años': 'Ramos para XV años.',
+    'Ramos p/ boda': 'Ramos para boda.',
+    'Arreglos de templo': 'Arreglos para el templo.',
+  }[s] || '';
+}
+function showGallerySection(sec) {
+  const view = $('#gallery-view');
+  const items = galleryData.items.filter((i) => i.section === sec);
+  const isFlor = me && (me.shop_name || '').trim();
+  view.style.display = 'block';
+  view.innerHTML = `
+    <div class="row"><button class="ghost" id="btn-gallery-back">← Todas las secciones</button><h3 style="margin:0">${esc(sec)}</h3></div>
+    <div class="pill-row">${galleryData.sections.map((s) => `<button class="pill ${s === sec ? 'active' : ''}" data-sec="${esc(s)}">${esc(s)}</button>`).join('')}</div>
+    ${items.length ? `<div class="photo-grid">${items.map((i) => `<div class="photo-card">
+      <span class="spin-badge"><svg width="18" height="18" viewBox="0 0 100 100"><g fill="#e86a92"><ellipse rx="12" ry="26" cy="-24" transform="translate(50 50)"/><ellipse rx="12" ry="26" cy="-24" transform="translate(50 50) rotate(60)"/><ellipse rx="12" ry="26" cy="-24" transform="translate(50 50) rotate(120)"/></g><circle cx="50" cy="50" r="13" fill="#ffe066"/></svg></span>
+      ${i.photo_url ? `<img src="${esc(i.photo_url)}" alt="${esc(i.title)}">` : '<div class="no-photo">Sin foto aún</div>'}
+      <h4>${esc(i.title)}</h4>
+      <button class="primary" style="width:100%" ${isFlor ? 'disabled' : ''} onclick="quoteRamo(${i.id})">${isFlor ? 'No disponible para Florería' : 'Enviar mensaje para cotizar'}</button>
+    </div>`).join('')}</div>` : '<p class="muted">Todavía no hay fotos en esta sección.</p>'}`;
+  $('#btn-gallery-back').onclick = renderGalleryMenu;
+  view.querySelectorAll('.pill-row .pill').forEach((b) => { b.onclick = () => showGallerySection(b.dataset.sec); });
+  view.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+let pendingRamo = null;
+window.quoteRamo = (id) => {
+  const item = galleryData.items.find((i) => i.id === id);
+  if (!item) return;
+  if (me && (me.shop_name || '').trim()) { alert('Las cuentas Tengo Florería no pueden cotizar ramos.'); return; }
+  if (!me) { openAuthModal('cliente', 'login'); return; }
+  pendingRamo = item;
+  const d = $('#arr-desc');
+  if (d) d.value = `Hola, me interesa cotizar este ramo: ${item.title}.`;
+  const chip = $('#ramo-chip');
+  if (chip) {
+    chip.style.display = 'block';
+    chip.innerHTML = `${item.photo_url ? `<img src="${esc(item.photo_url)}" class="order-photo" alt="${esc(item.title)}">` : ''}
+      <b>Ramo a cotizar:</b> ${esc(item.title)} <button class="ghost" id="btn-unquote">Quitar</button>`;
+    $('#btn-unquote').onclick = () => { pendingRamo = null; chip.style.display = 'none'; };
+  }
+  document.getElementById('arreglo-section').scrollIntoView({ behavior: 'smooth' });
+};
+
+// ---------- arreglo form ----------
+let refPhotos = [];
+function renderArregloForm() {
+  const box = $('#arreglo-form');
+  if (!me) {
+    box.innerHTML = `<p class="muted">Inicia sesión para pedir tu ramo o arreglo.</p><button class="primary" id="btn-arr-login">Inicia sesión para pedir</button>`;
+    $('#btn-arr-login').onclick = () => openAuthModal('cliente', 'login');
+    return;
+  }
+  if ((me.shop_name || '').trim()) {
+    box.innerHTML = `<div class="amber">Tu cuenta es Tengo Florería: pide mayoreo en esa pestaña. Esta forma es solo para clientes de ramos.</div>`;
+    return;
+  }
+  box.innerHTML = `
+    <div id="ramo-chip" style="display:none"></div>
+    <input id="arr-occasion" placeholder="Ocasión (Cumpleaños, aniversario, boda…)">
+    <input id="arr-budget" type="number" min="0" placeholder="Presupuesto aproximado (MXN, opcional) — Ej. 800">
+    <textarea id="arr-desc" rows="3" placeholder="¿Cómo quieres tu arreglo? (flores, colores, ocasión)"></textarea>
+    <label class="muted"><b>Fotos de tu pedido</b> — hasta 3 fotos de referencia, cada una menor a 6 MB</label>
+    <div class="row"><button class="ghost" id="btn-add-photo">📷 Agregar fotos de referencia</button><input type="file" id="arr-photos" accept="image/*" multiple style="display:none"></div>
+    <div id="arr-photo-list" class="order-photos"></div>
+    <input id="arr-name" placeholder="Tu nombre completo" value="${esc(me.name)}">
+    <input id="arr-datetime" type="datetime-local">
+    <div id="arr-time-warn" class="warn" style="display:none">⏰ La fecha que elegiste es en menos de 3 horas. Pide con mínimo 3 horas de anticipación o comunícate con un socio para entrega inmediata.</div>
+    <input id="arr-address" placeholder="Dirección completa de entrega">
+    <input id="arr-recipient" placeholder="Nombre de quien recibe">
+    <button class="primary" id="btn-send-arr" style="width:100%">Enviar pedido de arreglo</button>
+    <div id="arr-msg"></div>`;
+  $('#btn-add-photo').onclick = () => $('#arr-photos').click();
+  $('#arr-photos').onchange = async (e) => {
+    for (const f of [...e.target.files]) {
+      if (refPhotos.length >= 3) { alert('Máximo 3 fotos de referencia.'); break; }
+      if (f.size > 6 * 1024 * 1024) { alert(`La foto ${f.name} pesa más de 6 MB.`); continue; }
+      refPhotos.push({ name: f.name, dataUrl: await fileToDataUrl(f), mimeType: f.type || 'image/jpeg' });
+    }
+    renderRefPhotoList();
+    e.target.value = '';
+  };
+  $('#arr-datetime').onchange = (e) => {
+    const dt = new Date(e.target.value);
+    $('#arr-time-warn').style.display = (!isNaN(dt) && dt.getTime() - Date.now() < 3 * 60 * 60 * 1000) ? 'block' : 'none';
+  };
+  $('#btn-send-arr').onclick = async () => {
+    try {
+      const r = await api('/api/orders', { body: {
+        kind: 'arreglo', ramoId: pendingRamo ? String(pendingRamo.id) : undefined,
+        occasion: $('#arr-occasion').value, budget: $('#arr-budget').value ? Number($('#arr-budget').value) : undefined,
+        description: $('#arr-desc').value, deliveryDatetime: $('#arr-datetime').value || undefined,
+        deliveryAddress: $('#arr-address').value, recipientName: $('#arr-recipient').value,
+        requesterName: $('#arr-name').value || me.name,
+        referencePhotos: refPhotos.map((p) => ({ mimeType: p.mimeType, dataBase64: p.dataUrl.split(',')[1] || '' })),
+      } });
+      pendingRamo = null; refPhotos = [];
+      $('#arr-msg').innerHTML = `<div class="amber"><b>¡Pedido de arreglo enviado!</b> Pedido #${r.order.id}. El dueño te mandará la nota con los precios.</div>
+        <button class="primary" id="btn-goto-orders">Ver mis pedidos</button>`;
+      $('#btn-goto-orders').onclick = () => goTab('pedidos');
+      renderArregloForm();
+    } catch (e) { $('#arr-msg').textContent = e.message; }
+  };
+}
+function fileToDataUrl(f) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result);
+    r.onerror = reject;
+    r.readAsDataURL(f);
   });
 }
-window.quoteRamo = async (title) => {
-  if (!me) { alert('Primero crea tu cuenta o entra en Menudeo.'); return; }
-  try {
-    await api('/api/orders', { body: { kind: 'arreglo', description: 'Cotización de ramo: ' + title, requesterName: me.name } });
-    alert('Mensaje enviado para cotizar: ' + title);
-  } catch (e) { alert(e.message); }
-};
+function renderRefPhotoList() {
+  const box = $('#arr-photo-list');
+  if (!box) return;
+  box.innerHTML = refPhotos.map((p, i) => `<span style="position:relative"><img src="${esc(p.dataUrl)}" alt="${esc(p.name)}">
+    <button class="ghost" style="position:absolute;top:2px;right:2px;padding:2px 8px" onclick="removeRefPhoto(${i})">✕</button></span>`).join('');
+}
+window.removeRefPhoto = (i) => { refPhotos.splice(i, 1); renderRefPhotoList(); };
 
-// ---------- mayoreo ----------
-function renderFloreriaGate() {
-  const gate = $('#floreria-gate');
-  const form = $('#floreria-form');
-  if (!me) { gate.innerHTML = '<p>Inicia sesión con tu cuenta Tengo Florería para ver la lista de mayoreo.</p>' + authFormHTML(); bindAuth(); form.style.display = 'none'; return; }
-  if (!(me.shop_name || '').trim()) {
-    gate.innerHTML = `<p>Esta cuenta es de ramos. Para mayoreo, crea una cuenta Tengo Florería con el nombre de tu florería.</p>` + authFormHTML(); bindAuth(); form.style.display = 'none'; return;
+// ---------- chat / entrega inmediata ----------
+function renderChatBox() {
+  const box = $('#chat-box');
+  if (!me) {
+    box.innerHTML = `<p class="muted">Inicia sesión con tu cuenta de cliente para checar ramos de entrega inmediata.</p>
+      <button class="primary" id="btn-chat-login">Iniciar sesión</button>`;
+    $('#btn-chat-login').onclick = () => openAuthModal('cliente', 'login');
+    return;
   }
-  gate.innerHTML = `<p>Florería: <b>${esc(me.shop_name)}</b> (${esc(me.name)})</p>`;
-  form.style.display = 'block';
-  if (!document.querySelector('.mayoreo-row')) addMayoreoRow();
+  if ((me.shop_name || '').trim()) {
+    box.innerHTML = `<div class="amber">Las cuentas Tengo Florería no usan el chat de entrega inmediata.</div>`;
+    return;
+  }
+  box.innerHTML = `<textarea id="chat-first" rows="2" placeholder="Hola, ¿tienen ramos de entrega inmediata?"></textarea>
+    <button class="primary" id="btn-chat-send">Enviar mensaje</button>`;
+  $('#btn-chat-send').onclick = async () => {
+    try {
+      await api('/api/conversations', { body: { message: $('#chat-first').value } });
+      loadMyConversations();
+    } catch (e) { alert(e.message); }
+  };
+  loadMyConversations();
 }
-function addMayoreoRow() {
-  const div = document.createElement('div');
-  div.className = 'row mayoreo-row';
-  div.innerHTML = `<input class="m-name" placeholder="Flor" style="max-width:200px">
-    <input class="m-qty" type="number" min="1" value="1" style="max-width:90px">
-    <select class="m-unit" style="max-width:130px"><option>paquete</option><option>manojo</option><option>docena</option><option>caja</option><option>ramo</option><option>tallo</option></select>`;
-  $('#mayoreo-rows').appendChild(div);
-}
-$('#btn-add-row').onclick = addMayoreoRow;
-$('#btn-send-mayoreo').onclick = async () => {
-  try {
-    const manualItems = [...document.querySelectorAll('.mayoreo-row')].map((r) => ({
-      name: r.querySelector('.m-name').value.trim(), qty: Number(r.querySelector('.m-qty').value) || 1,
-      unitLabel: r.querySelector('.m-unit').value })).filter((i) => i.name);
-    if (!manualItems.length) throw new Error('Agrega al menos una flor');
-    const r = await api('/api/orders', { body: { kind: 'mayoreo', manualItems, deliveryDate: $('#mayoreo-date').value || undefined, notes: $('#mayoreo-notes').value } });
-    $('#mayoreo-result').innerHTML = `<p><b>¡Lista enviada!</b> Pedido mayoreo #${r.order.id}. Precios por confirmar.</p>`;
-  } catch (e) { $('#mayoreo-result').textContent = e.message; }
-};
-
-// ---------- chat (entrega inmediata) ----------
-$('#btn-chat').onclick = () => { $('#chat-box').style.display = 'block'; loadMyConversations(); };
-$('#btn-chat-send').onclick = async () => {
-  try {
-    if (!me) { alert('Primero crea tu cuenta o entra en Menudeo.'); return; }
-    await api('/api/conversations', { body: { message: $('#chat-first').value } });
-    loadMyConversations();
-  } catch (e) { alert(e.message); }
-};
 async function loadMyConversations() {
   try {
     const { conversations } = await api('/api/conversations/mine');
@@ -204,44 +357,187 @@ window.replyChat = async (id) => {
   loadMyConversations();
 };
 
+// ---------- mayoreo (Tengo Florería) ----------
+function renderFloreriaGate() {
+  const gate = $('#floreria-gate');
+  const form = $('#floreria-form');
+  if (!me) {
+    gate.innerHTML = `<div class="gate"><h2>Acceso para florerías</h2>
+      <p class="muted">La lista de mayoreo no se muestra sin entrar. Inicia sesión con tu cuenta Tengo Florería para verla y pedir.</p>
+      <button class="primary" id="btn-flor-login">Iniciar sesión</button></div>`;
+    $('#btn-flor-login').onclick = () => openAuthModal('floreria', 'login');
+    form.style.display = 'none';
+    return;
+  }
+  if (!(me.shop_name || '').trim()) {
+    gate.innerHTML = `<div class="amber">Tu cuenta es de cliente para ramos. Para mayoreo, crea una cuenta Tengo Florería con el nombre de tu florería.</div>
+      <button class="primary" id="btn-flor-login2">Crear cuenta Tengo Florería</button>`;
+    $('#btn-flor-login2').onclick = () => openAuthModal('floreria', 'register');
+    form.style.display = 'none';
+    return;
+  }
+  gate.innerHTML = `<p>Florería: <b>${esc(me.shop_name)}</b> (${esc(me.name)})</p>`;
+  form.style.display = 'block';
+  if (!document.querySelector('.mayoreo-row')) {
+    for (let i = 0; i < 4; i++) addMayoreoRow();
+  }
+  updateMayoreoCount();
+}
+function addMayoreoRow() {
+  const div = document.createElement('div');
+  div.className = 'row mayoreo-row';
+  div.innerHTML = `<input class="m-name" list="flower-suggestions" placeholder="Flor" style="max-width:200px">
+    <input class="m-qty" type="number" min="1" value="1" style="max-width:90px">
+    <select class="m-unit" style="max-width:130px"><option value="paquete">paquete(s)</option><option value="manojo">manojo(s)</option><option value="docena">docena(s)</option><option value="caja">caja(s)</option><option value="ramo">ramo(s)</option><option value="tallo">tallo(s)</option></select>
+    <button class="ghost" onclick="this.parentElement.remove();updateMayoreoCount()">✕</button>`;
+  div.querySelector('.m-name').addEventListener('input', updateMayoreoCount);
+  $('#mayoreo-rows').appendChild(div);
+  updateMayoreoCount();
+}
+function updateMayoreoCount() {
+  const btn = $('#btn-send-mayoreo');
+  if (!btn) return;
+  const n = [...document.querySelectorAll('.mayoreo-row .m-name')].filter((i) => i.value.trim()).length;
+  btn.textContent = n ? `Enviar mi lista (${n} flor${n === 1 ? '' : 'es'})` : 'Enviar mi lista';
+}
+$('#btn-add-row').onclick = addMayoreoRow;
+$('#btn-send-mayoreo').onclick = async () => {
+  try {
+    const manualItems = [...document.querySelectorAll('.mayoreo-row')].map((r) => ({
+      name: r.querySelector('.m-name').value.trim(), qty: Number(r.querySelector('.m-qty').value) || 1,
+      unitLabel: r.querySelector('.m-unit').value })).filter((i) => i.name);
+    if (!manualItems.length) throw new Error('Agrega al menos una flor');
+    const r = await api('/api/orders', { body: { kind: 'mayoreo', manualItems, deliveryDate: $('#mayoreo-date').value || undefined, notes: $('#mayoreo-notes').value } });
+    $('#mayoreo-result').innerHTML = `<p><b>¡Lista enviada!</b> Pedido mayoreo #${r.order.id}. Precios por confirmar.</p>`;
+  } catch (e) { $('#mayoreo-result').textContent = e.message; }
+};
+
 // ---------- mis pedidos + nota ----------
 async function loadMyOrders() {
   const box = $('#my-orders');
-  if (!me) { box.innerHTML = '<p>Inicia sesión para ver tus pedidos.</p>' + authFormHTML(); bindAuth(); return; }
+  if (!me) {
+    box.innerHTML = `<div class="dashed">Inicia sesión para ver tus pedidos y las notas con precios que te envía la bodega.<br><br>
+      <button class="primary" id="btn-orders-login">Iniciar sesión</button></div>`;
+    $('#btn-orders-login').onclick = () => openAuthModal('cliente', 'login');
+    return;
+  }
   const { orders } = await api('/api/orders/mine');
-  box.innerHTML = orders.length ? orders.map((o) => {
-    const total = o.noteLines.reduce((s, l) => s + l.qty * l.unit_price, 0);
-    return `<div class="card"><b>Pedido #${o.id}</b> · ${esc(o.kind)} · ${esc(o.status)}
-    <div class="muted">${o.items.map((i) => `${i.qty} ${esc(i.label)}`).join(' · ')}</div>
-    ${o.note_sent && o.noteLines.length ? `<div class="nota" id="nota-${o.id}">
-      <b>🌸 VeMe Bodega Floral</b><br>Pedido #${o.id} · ${esc(o.client?.name || '')}<br>
-      ${o.noteLines.map((l) => `<div>${l.qty} × ${esc(l.label)} — $${Number(l.unit_price).toFixed(2)} = $${(l.qty * l.unit_price).toFixed(2)}</div>`).join('')}
-      <b>Total a pagar: $${total.toFixed(2)}</b><br><span class="muted">WhatsApp 229 646 3787</span></div>
-      <div class="row no-print"><button class="ghost" onclick="window.print()">Imprimir nota</button></div>` : '<p class="muted">Nota con precios: por confirmar.</p>'}
-    </div>`;
-  }).join('') : '<p class="muted">Aún no tienes pedidos.</p>';
+  if (!orders.length) { box.innerHTML = '<p class="muted">Aún no tienes pedidos.</p>'; return; }
+  box.innerHTML = orders.map((o) => orderCardHTML(o, true)).join('');
+  orders.forEach((o) => loadOrderPhotos(o, 'my'));
 }
+function orderCardHTML(o, mine) {
+  const total = (o.noteLines || []).reduce((s, l) => s + l.qty * l.unit_price, 0);
+  const statusChip = o.status === 'entregado' ? 'chip green' : (o.status === 'cancelado' || o.status === 'devuelto' ? 'chip red' : 'chip');
+  return `<div class="card" id="order-${o.id}">
+    <b>Pedido #${o.id} · ${kindLabel(o.kind)}</b> <span class="${statusChip}">${esc(o.status)}</span>
+    <div class="muted">Creado: ${fmtDateTime(o.created_at)} · Entrega: ${fmtDateTime(o.delivery_datetime || o.delivery_date)}</div>
+    <div class="muted">${(o.items || []).map((i) => `${i.qty} ${esc(i.label)}`).join(' · ') || esc(o.description || '')}</div>
+    ${o.ramoPhoto ? `<img src="${esc(o.ramoPhoto)}" class="order-photo" alt="Ramo del pedido">` : ''}
+    <div class="order-photos" id="photos-${mine ? 'my' : 'own'}-${o.id}"></div>
+    ${o.note_sent && o.noteLines && o.noteLines.length ? `<div class="nota-box" id="nota-${o.id}">
+      <b>Tu nota de la bodega</b><br>
+      <b>🌸 VeMe Bodega Floral</b> · Pedido #${o.id} · ${esc(o.client?.name || '')}<br>
+      ${o.noteLines.map((l) => `<div>${l.qty} × ${esc(l.label)} — $${Number(l.unit_price).toFixed(2)} = $${(l.qty * l.unit_price).toFixed(2)}</div>`).join('')}
+      <b>Total a pagar: $${total.toFixed(2)}</b><br><span class="muted">WhatsApp 229 646 3787 · Envíos con costo adicional</span></div>
+      <div class="row no-print"><button class="ghost" onclick="copyNota(${o.id})">Copiar nota</button>
+      <button class="ghost" onclick="printNota(${o.id})">🖨️ Imprimir nota</button></div>` : '<p class="muted">Nota con precios: por confirmar.</p>'}
+  </div>`;
+}
+async function loadOrderPhotos(o, scope) {
+  const box = document.getElementById(`photos-${scope}-${o.id}`);
+  if (!box || !(o.photos || []).length) return;
+  for (const p of o.photos) {
+    try {
+      const d = await api(`/api/order-photos/${p.id}`);
+      const img = document.createElement('img');
+      img.src = d.dataUrl; img.alt = 'Foto de referencia';
+      box.appendChild(img);
+    } catch { /* foto no disponible */ }
+  }
+}
+function notaText(o) {
+  const total = (o.noteLines || []).reduce((s, l) => s + l.qty * l.unit_price, 0);
+  return `🌸 VeMe Bodega Floral\nPedido #${o.id} · ${o.client?.name || ''}\n` +
+    (o.noteLines || []).map((l) => `${l.qty} x ${l.label} — $${Number(l.unit_price).toFixed(2)} = $${(l.qty * l.unit_price).toFixed(2)}`).join('\n') +
+    `\nTotal a pagar: $${total.toFixed(2)}\nWhatsApp 229 646 3787`;
+}
+window.copyNota = async (id) => {
+  const { orders } = await api('/api/orders/mine');
+  const o = orders.find((x) => x.id === id);
+  if (!o) return;
+  try { await navigator.clipboard.writeText(notaText(o)); alert('Nota copiada.'); }
+  catch { alert(notaText(o)); }
+};
+window.printNota = async (id) => {
+  const { orders } = await api('/api/orders/mine');
+  const o = orders.find((x) => x.id === id);
+  if (!o) return;
+  const w = window.open('', '_blank');
+  if (!w) { alert('Permite las ventanas emergentes para imprimir la nota.'); return; }
+  w.document.write(`<html><head><title>Nota VeMe #${o.id}</title><style>body{font-family:system-ui,sans-serif;padding:24px}h1{color:#bc3a72}</style></head>
+    <body><h1>🌸 VeMe Bodega Floral</h1><pre>${esc(notaText(o))}</pre><script>window.print()<\/script></body></html>`);
+  w.document.close();
+};
 
 // ---------- owner (Bodega) ----------
 async function renderOwnerAuth() {
   const box = $('#owner-auth');
   const st = await apiOwner('/api/owner/status', { headers: {} }).catch(() => ({ pinCreated: false }));
   const has = localStorage.getItem('veme_owner_token');
-  if (has) { box.innerHTML = ''; $('#owner-panel').style.display = 'block'; renderOwnerView('pedidos'); return; }
+  if (has) { box.innerHTML = ''; $('#owner-panel').style.display = 'block'; renderOwnerBadges(); renderOwnerView('pedidos'); return; }
   box.innerHTML = st.pinCreated
-    ? `<input id="owner-pin" type="password" placeholder="PIN de Bodega" style="max-width:200px"><button class="primary" id="btn-owner-login">Entrar a Bodega</button><div id="owner-msg"></div>`
-    : `<p>Crea tu PIN de Bodega la primera vez:</p><input id="owner-pin" type="password" placeholder="Crea tu PIN (4+ dígitos)" style="max-width:220px"><button class="primary" id="btn-owner-setup">Crear PIN y entrar</button><div id="owner-msg"></div>`;
+    ? `<div class="gate"><h2>Panel de la bodega</h2><p class="muted">Escribe tu PIN de dueño para entrar.</p>
+      <input id="owner-pin" type="password" inputmode="numeric" placeholder="PIN de dueño" style="max-width:220px">
+      <button class="primary" id="btn-owner-login">Entrar a la bodega</button><div id="owner-msg"></div></div>`
+    : `<div class="gate"><h2>Panel de la bodega</h2><p class="muted">Primera vez aquí: crea un PIN de dueño (4 a 8 dígitos). Guárdalo bien, es la llave de la bodega.</p>
+      <input id="owner-pin" type="password" inputmode="numeric" placeholder="Crea tu PIN (4 a 8 dígitos)" style="max-width:240px">
+      <input id="owner-pin2" type="password" inputmode="numeric" placeholder="Repite el PIN" style="max-width:240px">
+      <button class="primary" id="btn-owner-setup">Crear PIN y entrar</button><div id="owner-msg"></div></div>`;
   const go = async (path) => {
     try {
-      const r = await apiOwner(path, { body: { pin: $('#owner-pin').value } });
+      const pin = $('#owner-pin').value;
+      const pin2 = document.getElementById('owner-pin2');
+      if (pin2 && pin !== pin2.value) { $('#owner-msg').textContent = 'Los PIN no coinciden.'; return; }
+      if (pin.length < 4 || pin.length > 8) { $('#owner-msg').textContent = 'El PIN debe tener de 4 a 8 dígitos.'; return; }
+      const r = await apiOwner(path, { body: { pin } });
       localStorage.setItem('veme_owner_token', r.token);
-      $('#owner-panel').style.display = 'block'; box.innerHTML = ''; renderOwnerView('pedidos');
+      $('#owner-panel').style.display = 'block'; box.innerHTML = ''; renderOwnerBadges(); renderOwnerView('pedidos');
     } catch (e) { $('#owner-msg').textContent = e.message; }
   };
   const setup = $('#btn-owner-setup'); if (setup) setup.onclick = () => go('/api/owner/setup-pin');
   const login = $('#btn-owner-login'); if (login) login.onclick = () => go('/api/owner/login');
 }
-document.querySelectorAll('[data-owner-view]').forEach((b) => { b.onclick = () => renderOwnerView(b.dataset.ownerView); });
+$('#btn-owner-logout').onclick = () => { localStorage.removeItem('veme_owner_token'); location.reload(); };
+$('#btn-owner-notify').onclick = async () => {
+  try {
+    const p = await Notification.requestPermission();
+    alert(p === 'granted' ? 'Avisos activados en este navegador.' : 'No se activaron los avisos.');
+  } catch { alert('Este navegador no permite avisos.'); }
+};
+async function renderOwnerBadges() {
+  try {
+    const { requests } = await apiOwner('/api/authorization-requests');
+    const pend = requests.filter((r) => r.status === 'pendiente').length;
+    const b = $('#badge-solicitudes');
+    b.style.display = pend ? '' : 'none'; b.textContent = pend;
+    const { conversations } = await apiOwner('/api/conversations/staff');
+    const unatt = conversations.filter((c) => c.open && !c.attendant_name).length;
+    const bc = $('#badge-conversaciones');
+    bc.style.display = unatt ? '' : 'none'; bc.textContent = unatt;
+    const { notifications } = await apiOwner('/api/notifications/owner');
+    const unread = notifications.filter((n) => !n.read);
+    $('#owner-alerts').innerHTML = unread.length ? unread.slice(0, 5).map((n) => `<div class="amber"><b>${esc(n.title)}</b><br>${esc(n.body)}</div>`).join('') : '';
+    $('#owner-badge').innerHTML = unread.length ? `<span class="count-badge">${unread.length} aviso${unread.length === 1 ? '' : 's'}</span>` : '';
+  } catch { /* sin sesión de dueño */ }
+}
+document.querySelectorAll('[data-owner-view]').forEach((b) => {
+  b.onclick = () => {
+    document.querySelectorAll('[data-owner-view]').forEach((x) => x.classList.remove('active'));
+    b.classList.add('active');
+    renderOwnerView(b.dataset.ownerView);
+  };
+});
 async function renderOwnerView(view) {
   const box = $('#owner-view');
   box.innerHTML = '<p class="muted">Cargando…</p>';
@@ -250,14 +546,39 @@ async function renderOwnerView(view) {
       const { orders } = await apiOwner('/api/orders');
       const may = orders.filter((o) => o.kind === 'mayoreo');
       const men = orders.filter((o) => o.kind !== 'mayoreo');
-      const renderList = (list) => list.map((o) => `<div class="card"><b>#${o.id}</b> · ${esc(o.kind)} · ${esc(o.status)} · ${esc(o.client?.shop_name || o.client?.name || '')} · ${esc(o.client?.phone || '')}
-        <div class="muted">${o.items.map((i) => `${i.qty} ${esc(i.label)}`).join(' · ')}</div>
-        <div class="muted">Entrega: ${esc(o.delivery_datetime || o.delivery_date || 'por definir')} · ${esc(o.delivery_address || '')}</div>
+      const renderList = (list) => list.map((o) => `<div class="card"><b>#${o.id}</b> · ${kindLabel(o.kind)} · ${esc(o.status)} · ${esc(o.client?.shop_name || o.client?.name || '')} · ${esc(o.client?.phone || '')}
+        <div class="muted">${o.items.map((i) => `${i.qty} ${esc(i.label)}`).join(' · ') || esc(o.description || '')}</div>
+        <div class="muted">Entrega: ${fmtDateTime(o.delivery_datetime || o.delivery_date)} · ${esc(o.delivery_address || '')} · Recibe: ${esc(o.recipient_name || '')}</div>
+        ${o.ramoPhoto ? `<img src="${esc(o.ramoPhoto)}" class="order-photo" alt="Ramo del pedido">` : ''}
+        <div class="order-photos" id="photos-own-${o.id}"></div>
+        <div class="muted">Tomado por: ${esc(o.taken_by || 'nadie')} · Entregado por: ${esc(o.delivered_by || '—')}</div>
         <div class="row"><select id="st-${o.id}">${['nuevo', 'confirmado', 'en_preparacion', 'listo', 'entregado', 'cancelado'].map((s) => `<option ${s === o.status ? 'selected' : ''}>${s}</option>`).join('')}</select>
         <button class="ghost" onclick="setStatus(${o.id})">Cambiar estatus</button>
         <button class="ghost" onclick="editNota(${o.id})">Nota / precios</button></div>
         <div id="nota-edit-${o.id}"></div></div>`).join('') || '<p class="muted">Sin pedidos.</p>';
       box.innerHTML = `<h3>Mayoreo · Tengo Florería</h3>${renderList(may)}<h3>Menudeo y arreglos</h3>${renderList(men)}`;
+      orders.forEach((o) => loadOwnerOrderPhotos(o));
+    } else if (view === 'historial') {
+      const { orders } = await apiOwner('/api/orders/delivered');
+      box.innerHTML = `<h3>Historial — entregados</h3>` + (orders.map((o) => `<div class="card"><b>#${o.id}</b> · ${kindLabel(o.kind)} · entregado ${fmtDateTime(o.delivered_at)} por ${esc(o.delivered_by || '')} · ${esc(o.client?.shop_name || o.client?.name || '')}</div>`).join('') || '<p class="muted">Sin entregas aún.</p>');
+    } else if (view === 'solicitudes') {
+      const { requests } = await apiOwner('/api/authorization-requests');
+      box.innerHTML = `<h3>Solicitudes</h3>` + (requests.map((r) => `<div class="card"><b>#${r.id}</b> · ${esc(r.type)} · pedido #${r.order_id} · ${esc(r.worker_name)} · ${esc(r.status)}
+        <div class="muted">${esc(r.reason || '')}</div>
+        ${r.status === 'pendiente' ? `<div class="row"><button class="ghost" onclick="decideReq(${r.id},true)">Aprobar</button><button class="ghost" onclick="decideReq(${r.id},false)">Rechazar</button></div>` : ''}</div>`).join('') || '<p class="muted">Sin solicitudes.</p>');
+    } else if (view === 'conversaciones') {
+      const { conversations } = await apiOwner('/api/conversations/staff');
+      box.innerHTML = `<h3>Conversaciones con clientes</h3>` + (conversations.map((c) => `<div class="card"><b>${esc(c.client_name)}</b> · ${esc(c.client_phone)} · ${c.attendant_name ? 'Atiende: ' + esc(c.attendant_name) : 'Sin atender'} · ${c.open ? 'Abierta' : 'Cerrada'}
+        ${c.messages.map((m) => `<div><b>${esc(m.sender_name)}:</b> ${esc(m.body)}</div>`).join('')}
+        ${c.open ? `<div class="row"><input id="owner-reply-${c.id}" placeholder="Responder…"><button class="ghost" onclick="ownerReply(${c.id})">Enviar</button>
+        <button class="ghost" onclick="ownerCloseConv(${c.id})">Cerrar conversación</button></div>` : ''}</div>`).join('') || '<p class="muted">Sin conversaciones.</p>');
+    } else if (view === 'reparto') {
+      const d = await apiOwner('/api/distribution');
+      const byFlower = {};
+      d.portions.forEach((p) => { (byFlower[p.label] = byFlower[p.label] || { total: 0, parts: [] }); byFlower[p.label].total += Number(p.qty); byFlower[p.label].parts.push(p); });
+      box.innerHTML = `<h3>Repartición</h3>` + Object.entries(byFlower).map(([label, g]) => `<div class="card"><b>${esc(label)}</b> — total: ${g.total}
+        ${g.parts.map((p) => `<label><input type="checkbox" ${p.handed_out ? 'checked' : ''} onchange="markHanded(${p.order_id},'${esc(p.label)}',this.checked)"> Pedido #${p.order_id} · ${esc(p.client_name)} · ${p.qty} ${esc(p.unit_label)}</label><br>`).join('')}</div>`).join('')
+        + `<h3>VeMe</h3>` + d.vemePortions.map((p) => `<label><input type="checkbox" ${p.handed_out ? 'checked' : ''} onchange="markVemeHanded(${p.id},this.checked)"> ${p.qty} ${esc(p.flower_name)}</label><br>`).join('');
     } else if (view === 'lista') {
       const l = await apiOwner('/api/purchase-list');
       box.innerHTML = `<h3>Lista de compra</h3><table><tr><th>Flor</th><th>Cantidad</th><th>Pedidos</th></tr>
@@ -268,16 +589,9 @@ async function renderOwnerView(view) {
         await apiOwner('/api/purchase-list/owner-item', { body: { flowerName: $('#veme-name').value, qty: Number($('#veme-qty').value) } });
         renderOwnerView('lista');
       };
-    } else if (view === 'reparto') {
-      const d = await apiOwner('/api/distribution');
-      const byFlower = {};
-      d.portions.forEach((p) => { (byFlower[p.label] = byFlower[p.label] || { total: 0, parts: [] }); byFlower[p.label].total += Number(p.qty); byFlower[p.label].parts.push(p); });
-      box.innerHTML = `<h3>Repartición</h3>` + Object.entries(byFlower).map(([label, g]) => `<div class="card"><b>${esc(label)}</b> — total: ${g.total}
-        ${g.parts.map((p) => `<label><input type="checkbox" ${p.handed_out ? 'checked' : ''} onchange="markHanded(${p.order_id},'${esc(p.label)}',this.checked)"> Pedido #${p.order_id} · ${esc(p.client_name)} · ${p.qty} ${esc(p.unit_label)}</label><br>`).join('')}</div>`).join('')
-        + `<h3>VeMe</h3>` + d.vemePortions.map((p) => `<label><input type="checkbox" ${p.handed_out ? 'checked' : ''} onchange="markVemeHanded(${p.id},this.checked)"> ${p.qty} ${esc(p.flower_name)}</label><br>`).join('');
     } else if (view === 'catalogo') {
       const { flowers: fl } = await apiOwner('/api/flowers/admin');
-      box.innerHTML = `<h3>Catálogo</h3>` + fl.map((f) => `<div class="card"><b>${esc(f.name)}</b> — mayoreo $${f.mayoreo_price ?? '—'} · menudeo $${f.menudeo_price ?? '—'}
+      box.innerHTML = `<h3>Catálogo y precios</h3><p class="muted">Los precios solo se ven aquí, en la bodega. En la página no se muestra ningún catálogo: todo se cotiza por mensaje y la nota lleva los precios finales.</p>` + fl.map((f) => `<div class="card"><b>${esc(f.name)}</b> — mayoreo $${f.mayoreo_price ?? '—'} · menudeo $${f.menudeo_price ?? '—'}
         <div class="row"><input id="pmay-${f.id}" type="number" placeholder="Precio mayoreo" value="${f.mayoreo_price ?? ''}" style="max-width:140px">
         <input id="pmen-${f.id}" type="number" placeholder="Precio menudeo" value="${f.menudeo_price ?? ''}" style="max-width:140px">
         <button class="ghost" onclick="saveFlower(${f.id},'${esc(f.name)}')">Guardar precios</button></div></div>`).join('')
@@ -296,17 +610,31 @@ async function renderOwnerView(view) {
         await apiOwner('/api/workers', { body: { name: $('#w-name').value, username: $('#w-user').value, password: $('#w-pass').value } });
         renderOwnerView('equipo');
       };
-    } else if (view === 'historial') {
-      const { orders } = await apiOwner('/api/orders/delivered');
-      box.innerHTML = `<h3>Historial — entregados</h3>` + orders.map((o) => `<div class="card"><b>#${o.id}</b> · ${esc(o.kind)} · entregado ${esc(o.delivered_at || '')} por ${esc(o.delivered_by || '')} · ${esc(o.client?.shop_name || o.client?.name || '')}</div>`).join('') || '<p class="muted">Sin entregas aún.</p>';
-    } else if (view === 'solicitudes') {
-      const { requests } = await apiOwner('/api/authorization-requests');
-      box.innerHTML = `<h3>Solicitudes</h3>` + requests.map((r) => `<div class="card"><b>#${r.id}</b> · ${esc(r.type)} · pedido #${r.order_id} · ${esc(r.worker_name)} · ${esc(r.status)}
-        <div class="muted">${esc(r.reason || '')}</div>
-        ${r.status === 'pendiente' ? `<div class="row"><button class="ghost" onclick="decideReq(${r.id},true)">Aprobar</button><button class="ghost" onclick="decideReq(${r.id},false)">Rechazar</button></div>` : ''}</div>`).join('') || '<p class="muted">Sin solicitudes.</p>';
     }
   } catch (e) { box.innerHTML = '<p>' + esc(e.message) + '</p>'; }
 }
+async function loadOwnerOrderPhotos(o) {
+  const box = document.getElementById(`photos-own-${o.id}`);
+  if (!box || !(o.photos || []).length) return;
+  for (const p of o.photos) {
+    try {
+      const d = await apiOwner(`/api/order-photos/${p.id}`);
+      const img = document.createElement('img');
+      img.src = d.dataUrl; img.alt = 'Foto de referencia';
+      box.appendChild(img);
+    } catch { /* foto no disponible */ }
+  }
+}
+window.ownerReply = async (id) => {
+  try {
+    await apiOwner(`/api/conversations/${id}/reply`, { body: { message: document.getElementById('owner-reply-' + id).value } });
+    renderOwnerView('conversaciones');
+  } catch (e) { alert(e.message); }
+};
+window.ownerCloseConv = async (id) => {
+  await apiOwner(`/api/conversations/${id}/close`);
+  renderOwnerView('conversaciones');
+};
 window.setStatus = async (id) => {
   await apiOwner(`/api/orders/${id}/status`, { body: { status: document.getElementById('st-' + id).value } });
   renderOwnerView('pedidos');
@@ -316,7 +644,7 @@ window.editNota = async (id) => {
   box.innerHTML = `<textarea id="nota-lines-${id}" rows="3" placeholder="Una línea por renglón: cantidad, flor, precio — ej. 50, Rosas, 9"></textarea>
     <div class="row"><button class="ghost" onclick="saveNota(${id},false)">Guardar nota</button>
     <button class="primary" onclick="saveNota(${id},true)">Guardar y enviar al cliente</button>
-    <button class="ghost" onclick="window.print()">Imprimir nota</button></div>`;
+    <button class="ghost" onclick="printNotaOwner(${id})">Imprimir nota</button></div>`;
 };
 window.saveNota = async (id, send) => {
   const lines = document.getElementById('nota-lines-' + id).value.split('\n').filter(Boolean).map((ln) => {
@@ -326,6 +654,16 @@ window.saveNota = async (id, send) => {
   await apiOwner(`/api/orders/${id}/nota`, { body: { lines, send } });
   alert(send ? 'Nota enviada al cliente.' : 'Nota guardada.');
   renderOwnerView('pedidos');
+};
+window.printNotaOwner = async (id) => {
+  const { orders } = await apiOwner('/api/orders');
+  const o = orders.find((x) => x.id === id);
+  if (!o || !o.noteLines.length) { alert('Primero guarda la nota con precios.'); return; }
+  const w = window.open('', '_blank');
+  if (!w) { alert('Permite las ventanas emergentes para imprimir la nota.'); return; }
+  w.document.write(`<html><head><title>Nota VeMe #${o.id}</title><style>body{font-family:system-ui,sans-serif;padding:24px}h1{color:#bc3a72}</style></head>
+    <body><h1>🌸 VeMe Bodega Floral</h1><pre>${esc(notaText(o))}</pre><script>window.print()<\/script></body></html>`);
+  w.document.close();
 };
 window.delVemeItem = async (id) => { await apiOwner(`/api/purchase-list/owner-item/${id}`, { method: 'DELETE' }); renderOwnerView('lista'); };
 window.markHanded = async (orderId, key, v) => { await apiOwner('/api/distribution/handed-out', { body: { orderId, flowerKey: key, handedOut: v } }); };
@@ -339,15 +677,18 @@ window.delWorker = async (id, name) => {
   if (!confirm(`¿Eliminar definitivamente a ${name}? Ya no podrá entrar a Personal, pero su nombre queda en el historial.`)) return;
   await apiOwner(`/api/workers/${id}`, { method: 'DELETE' }); renderOwnerView('equipo');
 };
-window.decideReq = async (id, approve) => { await apiOwner(`/api/authorization-requests/${id}/decide`, { body: { approve } }); renderOwnerView('solicitudes'); };
+window.decideReq = async (id, approve) => { await apiOwner(`/api/authorization-requests/${id}/decide`, { body: { approve } }); renderOwnerView('solicitudes'); renderOwnerBadges(); };
 
 // ---------- worker (Personal) ----------
 async function renderWorkerAuth() {
   const box = $('#worker-auth');
   const has = localStorage.getItem('veme_staff_token');
   if (has) { box.innerHTML = ''; $('#worker-panel').style.display = 'block'; loadWorkerPanel(); return; }
-  box.innerHTML = `<input id="worker-user" placeholder="Usuario" style="max-width:180px"><input id="worker-pass" type="password" placeholder="Contraseña" style="max-width:180px">
-    <button class="primary" id="btn-worker-login">Entrar a Personal</button><div id="worker-msg"></div>`;
+  box.innerHTML = `<div class="gate"><h2>Panel de Personal</h2>
+    <p class="muted">Entra con tu usuario y tu contraseña. Si aún no tienes cuenta, el dueño te la crea desde Bodega, en la pestaña Equipo.</p>
+    <input id="worker-user" placeholder="Usuario (Ej. maria.p)" style="max-width:220px">
+    <input id="worker-pass" type="password" placeholder="Contraseña" style="max-width:220px">
+    <button class="primary" id="btn-worker-login">Entrar al panel</button><div id="worker-msg"></div></div>`;
   $('#btn-worker-login').onclick = async () => {
     try {
       const r = await apiStaff('/api/workers/login', { body: { username: $('#worker-user').value, password: $('#worker-pass').value } });
@@ -356,27 +697,82 @@ async function renderWorkerAuth() {
     } catch (e) { $('#worker-msg').textContent = e.message; }
   };
 }
+$('#btn-worker-logout').onclick = () => { localStorage.removeItem('veme_staff_token'); location.reload(); };
+$('#btn-worker-notify').onclick = async () => {
+  try {
+    const p = await Notification.requestPermission();
+    alert(p === 'granted' ? 'Avisos del navegador activados.' : 'No se activaron los avisos.');
+  } catch { alert('Este navegador no permite avisos.'); }
+};
+function countdownText(o) {
+  if (!o.delivery_datetime) return '';
+  const ms = new Date(o.delivery_datetime) - Date.now();
+  if (ms <= 0) return '¡Ya es hora de enviarlo!';
+  const min = Math.round(ms / 60000);
+  if (min < 60) return `Sale en ${min} min`;
+  return `Sale en ${Math.floor(min / 60)} h ${min % 60} min`;
+}
+function dayLabel(o) {
+  if (!o.delivery_datetime && !o.delivery_date) return 'Sin fecha acordada';
+  const d = new Date(o.delivery_datetime || o.delivery_date);
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const tomorrow = new Date(today); tomorrow.setDate(today.getDate() + 1);
+  const dd = new Date(d); dd.setHours(0, 0, 0, 0);
+  const label = dd.getTime() === today.getTime() ? 'Hoy' : dd.getTime() === tomorrow.getTime() ? 'Mañana'
+    : d.toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'short' });
+  return `${label} · ${d.toLocaleDateString('es-MX', { day: 'numeric', month: 'short', year: 'numeric' })}`;
+}
 async function loadWorkerPanel() {
   try {
     const { notifications } = await apiStaff('/api/notifications/worker');
     $('#worker-alerts').innerHTML = notifications.filter((n) => !n.read).map((n) => `<div class="warn"><b>${esc(n.title)}</b><br>${esc(n.body)}</div>`).join('');
     const { orders, delayedBlocked } = await apiStaff('/api/workers/schedule');
+    const { conversations } = await apiStaff('/api/conversations/staff');
+    const unattended = conversations.filter((c) => c.open && !c.attendant_name).length;
+    const dueSoon = orders.filter((o) => o.delivery_datetime && new Date(o.delivery_datetime) - Date.now() <= 60 * 60 * 1000 && new Date(o.delivery_datetime) > Date.now()).length;
+    const untaken = orders.filter((o) => !o.taken_by).length;
+    $('#worker-tiles').innerHTML = `
+      <div class="tile"><b>${orders.length}</b>Pedidos activos</div>
+      <div class="tile"><b>${dueSoon}</b>Por salir (1 h o menos)</div>
+      <div class="tile"><b>${untaken}</b>Sin tomar</div>
+      <div class="tile"><b>${unattended}</b>Conversaciones sin atender</div>`;
+    const me = await apiStaff('/api/workers/session').catch(() => ({}));
+    $('#worker-chip').innerHTML = me.worker ? `<span class="auth-chip">👤 <b>${esc(me.worker.name)}</b> · @${esc(me.worker.username)}</span>` : '';
+    const groups = {};
+    orders.forEach((o) => { const k = dayLabel(o); (groups[k] = groups[k] || []).push(o); });
     $('#worker-schedule').innerHTML = `<h3>Pedidos del día</h3>` + (delayedBlocked ? '<div class="warn">Tienes un pedido atrasado: no puedes seleccionar otro hasta entregarlo o cancelarlo con autorización.</div>' : '') +
-      orders.map((o) => `<div class="card"><b>#${o.id}</b> · ${esc(o.kind)} · ${esc(o.status)} · ${esc(o.clientName)} · ${esc(o.clientPhone || '')}
-      <div class="muted">${o.items.map((i) => `${i.qty} ${esc(i.label)}`).join(' · ')}</div>
-      <div class="muted">Entrega: ${esc(o.delivery_datetime || o.delivery_date || 'por definir')} · ${esc(o.delivery_address || '')} · Recibe: ${esc(o.recipient_name || '')}</div>
+      Object.entries(groups).map(([day, list]) => `<div class="day-group"><h3>${esc(day)}</h3>` + list.map((o) => `<div class="card"><b>#${o.id}</b> · ${kindLabel(o.kind)} · ${esc(o.status)} · ${esc(o.clientName)} · ${esc(o.clientPhone || '')}
+      <span class="countdown">${esc(countdownText(o))}</span>
+      <div class="muted">${o.items.map((i) => `${i.qty} ${esc(i.label)}`).join(' · ') || esc(o.description || '')}</div>
+      <div class="muted">Entrega: ${fmtDateTime(o.delivery_datetime || o.delivery_date)} · ${esc(o.delivery_address || '')} · Recibe: ${esc(o.recipient_name || '')}</div>
+      ${o.ramoPhoto ? `<img src="${esc(o.ramoPhoto)}" class="order-photo" alt="Ramo del pedido">` : ''}
+      <div class="order-photos" id="photos-staff-${o.id}"></div>
       <div class="muted">Tomado por: ${esc(o.taken_by || 'nadie')}</div>
       <div class="row"><button class="ghost" onclick="claimOrder(${o.id})">Seleccionar</button>
+      <button class="ghost" onclick="workerStatus(${o.id},'confirmado')">Confirmado</button>
+      <button class="ghost" onclick="workerStatus(${o.id},'en_preparacion')">En preparación</button>
       <button class="ghost" onclick="workerStatus(${o.id},'listo')">Listo</button>
       <button class="ghost" onclick="workerStatus(${o.id},'entregado')">Entregado</button>
-      <button class="ghost" onclick="askAuth(${o.id})">Pedir autorización</button></div></div>`).join('');
-    const { conversations } = await apiStaff('/api/conversations/staff');
+      <button class="ghost" onclick="askAuth(${o.id})">Pedir autorización</button></div></div>`).join('') + '</div>').join('');
+    orders.forEach((o) => loadStaffOrderPhotos(o));
     $('#worker-conversations').innerHTML = `<h3>Conversaciones</h3>` + conversations.filter((c) => c.open).map((c) => `<div class="card"><b>${esc(c.client_name)}</b> · ${esc(c.client_phone)} · ${c.attendant_name ? 'Atiende: ' + esc(c.attendant_name) : 'Sin atender'}
       ${c.messages.map((m) => `<div><b>${esc(m.sender_name)}:</b> ${esc(m.body)}</div>`).join('')}
       <div class="row"><input id="staff-reply-${c.id}" placeholder="Responder…"><button class="ghost" onclick="staffReply(${c.id})">Enviar</button></div></div>`).join('');
     const { requests } = await apiStaff('/api/authorization-requests');
     $('#worker-requests').innerHTML = `<h3>Mis solicitudes</h3>` + requests.map((r) => `<div>${esc(r.type)} · pedido #${r.order_id} · ${esc(r.status)}</div>`).join('');
   } catch (e) { $('#worker-schedule').innerHTML = '<p>' + esc(e.message) + '</p>'; }
+}
+async function loadStaffOrderPhotos(o) {
+  const box = document.getElementById(`photos-staff-${o.id}`);
+  if (!box || !(o.photos || []).length) return;
+  for (const p of o.photos) {
+    try {
+      const d = await apiStaff(`/api/order-photos/${p.id}`);
+      const img = document.createElement('img');
+      img.src = d.dataUrl; img.alt = 'Foto de referencia';
+      box.appendChild(img);
+    } catch { /* foto no disponible */ }
+  }
 }
 window.claimOrder = async (id) => { try { await apiStaff(`/api/orders/${id}/claim`); loadWorkerPanel(); } catch (e) { alert(e.message); } };
 window.workerStatus = async (id, st) => { try { await apiStaff(`/api/orders/${id}/worker-status`, { body: { status: st } }); loadWorkerPanel(); } catch (e) { alert(e.message); } };
@@ -399,5 +795,7 @@ window.staffReply = async (id) => {
   await refreshMe();
   await loadCatalog();
   await loadGallery();
+  renderArregloForm();
+  renderChatBox();
   renderFloreriaGate();
 })();
