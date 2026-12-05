@@ -1,0 +1,169 @@
+# VeMe Bodega Floral — standalone app for Render
+
+Rebuild of the VeMe Bodega Floral web app (originally a Muse fullstack artifact,
+slug `veme-bodega-floral`, v19) as a standalone app that runs on Render with
+its own PostgreSQL database and the domain **vemebodegafloral.com**.
+
+## What already exists (do not redo)
+
+- Domain: **vemebodegafloral.com** — bought 2026-12-04 on Namecheap
+  (order 221377674, $6.68 USD first year, renewal $19.98/year).
+- Database: **veme-bodega-floral-db** — Render PostgreSQL 18, Oregon,
+  0.1 CPU / 256 MB RAM, 1 GB storage, $6.30/month. Empty (no tables yet —
+  this app creates them on first start).
+- Render account: josevalentinmartinezpadilla@gmail.com (verified, signed in).
+- Web Service: **not created yet** — Render requires source code (Git repo or
+  image). This repo is that source code.
+
+## Architecture (kept simple and close to the original)
+
+| Piece | Choice | Why |
+|---|---|---|
+| Language | Node.js 20+ | Same language as the original; Render's `node` environment, no build step |
+| Server | Express 4 | Small, boring, well-known |
+| Database | PostgreSQL via `pg` | The Render database already exists; no ORM to learn or debug |
+| Passwords | `bcryptjs` | Client/worker passwords + owner PIN are hashed, never stored in plain text |
+| Sessions | Opaque random tokens in DB tables | Same model as the original app; no JWT secrets to manage |
+| Frontend | Vanilla JS + one CSS file, served by the same process | No build step, no bundler, nothing to break on deploy |
+| Hosting | Render Web Service, Starter $7/month | + $6.30/month database = **$13.30/month total** |
+
+No build command beyond `npm install`. Start command: `npm start`
+(`node server/index.js`). Health check: `GET /api/health`.
+
+## Repo layout
+
+```
+render.yaml          Render Blueprint (Web Service only — see below)
+package.json         express, pg, bcryptjs
+.env.example         env vars for local dev
+server/
+  index.js           entry: serves API + static frontend, boots schema
+  app.js             all API routes (clients, owner, workers, orders, …)
+  db.js              pg pool + schema bootstrap
+  auth.js            password hashing, session tokens, role guards
+  schema.sql         full data model (runs on every start, idempotent)
+public/
+  index.html         tabs: Menudeo, Ramos, Tengo Florería, Mis pedidos, Bodega, Personal
+  styles.css         pastel pink + pastel yellow, headline "Flores frescas de la mejor calidad"
+  app.js             frontend logic (no framework)
+```
+
+## Data model (server/schema.sql)
+
+`settings` (owner PIN hash) · `clients` (`shop_name` set = Tengo Florería,
+mayoreo only; empty = ramo/menudeo client) · `client_sessions` ·
+`workers` + `worker_sessions` · `owner_sessions` · `flowers` (prices NULL =
+owner hasn't set them) · `gallery_items` (8 sections) · `orders`
+(mayoreo/menudeo/arreglo; nuevo → confirmado → en_preparacion → listo →
+entregado / cancelado / devuelto) · `order_items` · `order_photos`
+(reference photos, max 3) · `note_lines` (priced nota) ·
+`owner_purchase_items` (VeMe's own flowers) · `distribution_marks` ·
+`authorization_requests` · `notifications` (owner avisos + 1-hour delivery
+alerts, computed on read) · `conversations` + `messages` (first responder
+wins, only the attendant can reply).
+
+## Features ported from the original app
+
+- Catalog with mayoreo/menudeo prices (owner sets them in Bodega → Catálogo).
+- Client register/login by phone + password; **account separation enforced
+  server-side** (Florería accounts only mayoreo; ramo accounts only
+  ramos/arreglos/menudeo).
+- Menudeo orders with the **3-hour rule**; mayoreo manual list (flower,
+  quantity, unit: paquete/manojo/docena/caja/ramo/tallo).
+- Owner Bodega panel behind a **PIN created on first use**: Pedidos split
+  Mayoreo / Menudeo, priced nota (save + send to client), Lista de compra
+  (with the owner's own VeMe flowers), Repartición (check-off per portion),
+  Catálogo, Equipo (add/deactivate/**delete** workers — deleted names stay
+  in order history), Historial (delivered orders with date + who delivered),
+  Solicitudes (approve/reject cancelación/devolución).
+- Personal (staff) panel: worker login, day schedule ordered by delivery
+  time, select a ramo before delivering (only the selector can deliver it),
+  **delayed-order block** (a worker with an overdue order can't take another
+  until it's delivered or cancelled with authorization), 1-hour delivery
+  alerts, authorization requests, conversations.
+- Conversations for immediate-delivery ramos: first responder becomes the
+  attendant and is shown to the client; nobody else can reply.
+- Gallery by section (Ramos de rosas, Ramos de gerberas, Ramos mixtos,
+  Arreglos, Centros de mesa, Ramos XV años, Ramos p/ boda, Arreglos de
+  templo) with "Enviar mensaje para cotizar" per ramo.
+- Notes with final prices, visible in Mis pedidos, with **Imprimir nota**
+  (print stylesheet prints only the note).
+- Contact everywhere: Facebook "VeMe Bodega Floral", WhatsApp 2296463787,
+  hours Lun–Sáb 8:00–20:00, Dom 8:00–12:00. "Envíos con costo adicional"
+  in Menudeo. Truck + motorcycle animations.
+- Recommendations text: care tips for menudeo; "revisa que tu pedido esté
+  completo" + phone for mayoreo.
+
+## Data migration
+
+The current production data in the Muse artifact is tiny: **4 clients,
+2 flowers (Margarita, Girasol — no prices), 4 orders, 10 order items**.
+Starting empty is acceptable and is the default: the schema seeds only
+Margarita and Girasol with no prices, exactly like the original seed.
+If Valentin wants the 4 orders / 4 clients carried over, export them from
+the Muse artifact first and re-enter them (or ask for a one-off import
+script) — the clients' passwords cannot be exported, so they would need
+to set a new password on first login.
+
+## Exact next steps to deploy
+
+1. **Create a GitHub repo** (e.g. `veme-bodega-floral`) and push this folder:
+   `git init && git add . && git commit -m "VeMe Bodega Floral for Render"`,
+   then add the GitHub remote and `git push -u origin main`.
+   (Nothing has been pushed anywhere by this scaffold.)
+2. **Render → New → Web Service → Build and deploy from a Git repository**,
+   pick the repo. Or apply the Blueprint: Render dashboard → New → Blueprint
+   Instance, point at the repo (uses `render.yaml`: Starter $7/month).
+   > The Blueprint defines only the Web Service: a Blueprint cannot attach
+   > the database that already exists.
+3. **Set the environment variable** in the Web Service → Environment tab:
+   `DATABASE_URL` = the **Internal Database URL** of
+   `veme-bodega-floral-db` (Render dashboard → the database → Info).
+   The app creates all tables on first start. `NODE_ENV=production` is set
+   by the Blueprint.
+4. Wait for the deploy to go green, open the `*.onrender.com` URL, check
+   `/api/health` returns `{"ok":true}`, create the owner PIN, set catalog
+   prices, and place a test order.
+5. **Point the domain at Render**: Namecheap → Domain List →
+   vemebodegafloral.com → Advanced DNS (or Render's Custom Domain flow,
+   which gives the exact records): add the A/CNAME records Render shows,
+   then in the Web Service → Settings → Custom Domains add
+   `vemebodegafloral.com` (and `www.vemebodegafloral.com`). Render issues
+   the HTTPS certificate automatically. DNS can take minutes to hours.
+6. **Decide about the gallery photos**: the 10 ramo photos + 5 centros de
+   mesa + gerberas photos live in the Muse artifact and do **not** carry
+   over automatically. Valentin needs to re-upload them (or send them again)
+   — gallery items are stored with a photo URL, and the owner can add them
+   in the app. Until then the sections show an honest "no photos yet" state.
+
+## Decisions Valentin still needs to make
+
+- **Gallery photos**: re-upload the ramo photos, or start with empty sections?
+- **Prices**: set real mayoreo/menudeo prices in Bodega → Catálogo (the
+  catalog starts price-less, as before).
+- **Owner PIN**: he creates it on first login to Bodega (4+ digits).
+- **Staff accounts**: he creates them in Bodega → Equipo.
+- **Old orders/clients**: start empty (default) or import the 4 orders?
+
+## Remaining work (not done in this pass)
+
+- **Live-DB testing**: the server boots and `/api/health` answers, the SQL
+  schema was validated with an in-memory Postgres emulator and the seed bug
+  it caught was fixed — but no real PostgreSQL was available in this
+  sandbox, so the full flow (register → order → nota → deliver) has NOT
+  been run against the real Render database. First deploy must be tested
+  end-to-end before telling clients to use it.
+- **Gallery photo upload**: no upload endpoint yet — gallery items take a
+  photo URL. Adding direct uploads needs file storage (Render disk or an
+  external store).
+- **Facebook page URL**: the contact still shows "VeMe Bodega Floral" as
+  text, no link — same open question as in the original app.
+- **Menudeo cart**: the original app had its cart removed at Valentin's
+  request; this rebuild has no cart either (order form only).
+- **Notifications while the page is closed**: the 1-hour alerts are computed
+  when the Personal panel is open (as in the original); there is no push
+  notification service.
+- **Backups**: Render's basic Postgres has no automated backups on the $6
+  plan — consider a manual export routine before the shop depends on it.
+- **Muse artifact stays live** until the Render deploy is verified; do not
+  delete it or tell clients to switch until the new URL works end to end.
