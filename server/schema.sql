@@ -207,8 +207,32 @@ CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id);
 
 -- Seed catalog (matches the original app: Margarita and Girasol, no prices yet).
 INSERT INTO flowers (name, presentation, unit_label, mayoreo_price, menudeo_price, sort_order)
-SELECT 'Margarita', '', 'paquete', NULL, NULL, 1
+SELECT 'Margarita', 'Manojo fresco', 'manojo', NULL, NULL, 1
 WHERE NOT EXISTS (SELECT 1 FROM flowers WHERE name = 'Margarita');
 INSERT INTO flowers (name, presentation, unit_label, mayoreo_price, menudeo_price, sort_order)
-SELECT 'Girasol', '', 'paquete', NULL, NULL, 2
+SELECT 'Girasol', 'Tallo grande, recién cortado', 'paquete', NULL, NULL, 2
 WHERE NOT EXISTS (SELECT 1 FROM flowers WHERE name = 'Girasol');
+-- Keep the original presentations even if the first seed ran with empty ones.
+UPDATE flowers SET presentation = 'Manojo fresco', unit_label = 'manojo' WHERE name = 'Margarita' AND presentation = '';
+UPDATE flowers SET presentation = 'Tallo grande, recién cortado', unit_label = 'paquete' WHERE name = 'Girasol' AND presentation = '';
+
+-- Seed gallery sections with the original counts (18 ramos total).
+-- Photos are NOT bundled: the original ramo photos (ramo-01..13, centro-01..05)
+-- live in the Muse artifact and must be re-uploaded by the owner; until then
+-- the sections show the honest "Fotos muy pronto" / "Sin foto aún" state.
+-- Titles are placeholders; the owner renames them when uploading the photos.
+INSERT INTO gallery_items (section, title, photo_url, sort_order)
+SELECT v.section, v.title, '', v.ord
+FROM (VALUES
+  ('Ramos de rosas','Ramo de rosas 1',1),('Ramos de rosas','Ramo de rosas 2',2),
+  ('Ramos de rosas','Ramo de rosas 3',3),('Ramos de rosas','Ramo de rosas 4',4),
+  ('Ramos de rosas','Ramo de rosas 5',5),
+  ('Ramos de gerberas','Ramo de gerberas 1',1),('Ramos de gerberas','Ramo de gerberas 2',2),
+  ('Ramos de gerberas','Ramo de gerberas 3',3),('Ramos de gerberas','Ramo de gerberas 4',4),
+  ('Ramos mixtos','Ramo mixto 1',1),('Ramos mixtos','Ramo mixto 2',2),
+  ('Ramos mixtos','Ramo mixto 3',3),('Ramos mixtos','Ramo mixto 4',4),
+  ('Centros de mesa','Centro de mesa 1',1),('Centros de mesa','Centro de mesa 2',2),
+  ('Centros de mesa','Centro de mesa 3',3),('Centros de mesa','Centro de mesa 4',4),
+  ('Centros de mesa','Centro de mesa 5',5)
+) AS v(section, title, ord)
+WHERE NOT EXISTS (SELECT 1 FROM gallery_items WHERE section = v.section AND title = v.title);

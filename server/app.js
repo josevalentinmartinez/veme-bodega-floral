@@ -22,7 +22,14 @@ async function orderWithDetails(id) {
   const lines = await pool.query('SELECT * FROM note_lines WHERE order_id = $1 ORDER BY id', [id]);
   const photos = await pool.query('SELECT id, mime_type FROM order_photos WHERE order_id = $1 ORDER BY id', [id]);
   const client = await pool.query('SELECT id, name, phone, shop_name FROM clients WHERE id = $1', [o.client_id]);
-  return { ...o, items: items.rows, noteLines: lines.rows, photos: photos.rows, client: client.rows[0] || null };
+  // Ramo photo: a quoted gallery ramo attaches its photo to the order.
+  let ramoPhoto = null;
+  let ramoTitle = null;
+  if (o.ramo_id && /^\d+$/.test(String(o.ramo_id))) {
+    const g = await pool.query('SELECT photo_url, title FROM gallery_items WHERE id = $1', [Number(o.ramo_id)]);
+    if (g.rows[0]) { ramoPhoto = g.rows[0].photo_url || null; ramoTitle = g.rows[0].title; }
+  }
+  return { ...o, items: items.rows, noteLines: lines.rows, photos: photos.rows, client: client.rows[0] || null, ramoPhoto, ramoTitle };
 }
 
 async function notifyOwner(type, title, body, orderId) {
@@ -257,6 +264,26 @@ app.post('/api/orders/:id/nota', A.requireOwner, asyncH(async (req, res) => {
   }
   await pool.query('UPDATE orders SET note_sent = $1 WHERE id = $2', [!!send, o.id]);
   res.json({ order: await orderWithDetails(o.id) });
+}));
+
+// Reference photo of an order (data URL). The viewer must own the order
+// (client) or be staff/owner.
+app.get('/api/order-photos/:id', asyncH(async (req, res) => {
+  const token = A.bearer(req);
+  const { rows } = await pool.query('SELECT * FROM order_photos WHERE id = $1', [req.params.id]);
+  const photo = rows[0];
+  if (!photo) return res.status(404).json({ error: 'Foto no encontrada' });
+  const order = await pool.query('SELECT client_id FROM orders WHERE id = $1', [photo.order_id]);
+  let allowed = false;
+  const cs = await A.lookupSession('client_sessions', 'client_id', token);
+  if (cs && order.rows[0] && cs.client_id === order.rows[0].client_id) allowed = true;
+  if (!allowed) {
+    const ws = await A.lookupSession('worker_sessions', 'worker_id', token);
+    const os = await A.lookupSession('owner_sessions', 'token', token);
+    if (ws || os) allowed = true;
+  }
+  if (!allowed) return res.status(401).json({ error: 'Sesión requerida' });
+  res.json({ dataUrl: `data:${photo.mime_type};base64,${photo.data_base64}`, mimeType: photo.mime_type });
 }));
 
 // ---------- purchase list + distribution ----------
