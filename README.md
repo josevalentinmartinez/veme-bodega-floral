@@ -167,3 +167,16 @@ to set a new password on first login.
   plan — consider a manual export routine before the shop depends on it.
 - **Muse artifact stays live** until the Render deploy is verified; do not
   delete it or tell clients to switch until the new URL works end to end.
+
+## Port from the Muse artifact (Dec 2026)
+
+The frontend (`public/index.html`, `public/styles.css`, `public/app.js`) was ported to match the original Muse fullstack artifact `veme-bodega-floral` (v19) in look and behavior: pastel pink / pastel yellow palette, Playfair Display headline "Flores frescas de la mejor calidad", sticky header with the 5 tabs (Menudeo, Tengo Florería, Mis pedidos, Personal, Bodega), garden flowers (bloom on scroll, spin, sway), gallery of 8 sections, arreglo form with the 3-hour rule and pago anticipado notice, entrega inmediata first-responder chat, 6 care-tip cards, animated truck banner with the motto strip, animated delivery motorcycle with "Envíos con costo adicional", owner PIN panel with 8 sub-tabs (Pedidos, Historial, Solicitudes, Conversaciones, Repartición, Lista de compra, Catálogo y precios, Equipo), Personal panel with claim-before-deliver and delayed-order block, print-nota, and contact cards (Facebook VeMe Bodega Floral, WhatsApp 2296463787).
+
+Differences that remain, by design or because the source photos are not in this repo:
+
+- **No public Menudeo catalog.** The original had no visible price catalog on Menudeo either; catalog data only appears as datalist suggestions in the Florería form and in Bodega → Catálogo y precios. Prices are never shown to clients.
+- **Gallery photos missing.** The original's 18 ramo photos (ramo-01–13, centro-01–05) plus the hero `girasoles.jpg`, `margaritas.jpg`, and `logo.jpg` live only in the Muse artifact's asset directory and were not copied into this repo. The gallery is seeded with the original section counts (Ramos de rosas 5, Ramos de gerberas 4, Ramos mixtos 4, Centros de mesa 5; Arreglos, Ramos XV años, Ramos p/ boda, Arreglos de templo 0) with empty `photo_url`, so sections honestly show "Fotos muy pronto" / "Sin foto aún" until the owner re-uploads the photos. The hero, truck banner, and motorcycle banner use drawn SVG instead of the original photos.
+- **Gallery photo upload is not built yet.** Gallery items take a `photo_url`; there is no upload endpoint for ramo photos yet.
+- **Auto-deploy on GitHub push is unverified** (the Render service was linked via the public repo URL because the GitHub OAuth Authorize button stayed disabled).
+
+Publish step: upload the changed files to GitHub (`public/index.html`, `public/styles.css`, `public/app.js`, `server/app.js`, `server/schema.sql`, `README.md`) and let Render redeploy; then run the end-to-end test (owner PIN, catalog prices, test order) on the live site.
