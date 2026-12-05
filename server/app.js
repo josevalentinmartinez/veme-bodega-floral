@@ -1,0 +1,593 @@
+// VeMe Bodega Floral — API server (Express + PostgreSQL).
+// Mirrors the Muse artifact veme-bodega-floral (v19): same account separation,
+// same order flow, same Bodega / Personal panels. Frontend is served from /public.
+const express = require('express');
+const { pool } = require('./db');
+const A = require('./auth');
+
+const app = express();
+app.use(express.json({ limit: '10mb' }));
+
+const asyncH = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+
+// ---------- helpers ----------
+const isFloreria = (c) => (c.shop_name || '').trim() !== '';
+const ORDER_STATUSES = ['nuevo', 'confirmado', 'en_preparacion', 'listo', 'entregado', 'cancelado', 'devuelto'];
+
+async function orderWithDetails(id) {
+  const { rows } = await pool.query('SELECT * FROM orders WHERE id = $1', [id]);
+  const o = rows[0];
+  if (!o) return null;
+  const items = await pool.query('SELECT * FROM order_items WHERE order_id = $1 ORDER BY id', [id]);
+  const lines = await pool.query('SELECT * FROM note_lines WHERE order_id = $1 ORDER BY id', [id]);
+  const photos = await pool.query('SELECT id, mime_type FROM order_photos WHERE order_id = $1 ORDER BY id', [id]);
+  const client = await pool.query('SELECT id, name, phone, shop_name FROM clients WHERE id = $1', [o.client_id]);
+  return { ...o, items: items.rows, noteLines: lines.rows, photos: photos.rows, client: client.rows[0] || null };
+}
+
+async function notifyOwner(type, title, body, orderId) {
+  await pool.query(
+    "INSERT INTO notifications (audience, type, title, body, order_id) VALUES ('owner', $1, $2, $3, $4)",
+    [type, title, body, orderId || null]
+  );
+}
+
+// ---------- health ----------
+app.get('/api/health', (req, res) => res.json({ ok: true, app: 'veme-bodega-floral' }));
+
+// ---------- owner (Bodega PIN) ----------
+app.get('/api/owner/status', asyncH(async (req, res) => {
+  res.json({ pinCreated: !!(await A.getOwnerPinHash()) });
+}));
+
+app.post('/api/owner/setup-pin', asyncH(async (req, res) => {
+  const { pin } = req.body || {};
+  if (!pin || String(pin).length < 4) return res.status(400).json({ error: 'El PIN debe tener al menos 4 dígitos' });
+  if (await A.getOwnerPinHash()) return res.status(400).json({ error: 'El PIN ya fue creado' });
+  await A.setOwnerPinHash(await A.hashPassword(String(pin)));
+  const token = A.newToken();
+  await pool.query('INSERT INTO owner_sessions (token, expires_at) VALUES ($1, $2)', [token, A.expiry()]);
+  res.json({ token });
+}));
+
+app.post('/api/owner/login', asyncH(async (req, res) => {
+  const { pin } = req.body || {};
+  const hash = await A.getOwnerPinHash();
+  if (!hash) return res.status(400).json({ error: 'Aún no hay PIN creado' });
+  if (!(await A.checkPassword(String(pin || ''), hash))) return res.status(401).json({ error: 'PIN incorrecto' });
+  const token = A.newToken();
+  await pool.query('INSERT INTO owner_sessions (token, expires_at) VALUES ($1, $2)', [token, A.expiry()]);
+  res.json({ token });
+}));
+
+// ---------- clients ----------
+app.post('/api/clients/register', asyncH(async (req, res) => {
+  const { name, phone, password, shopName } = req.body || {};
+  if (!name || !phone || !password) return res.status(400).json({ error: 'Nombre, teléfono y contraseña son obligatorios' });
+  const exists = await pool.query('SELECT id FROM clients WHERE phone = $1', [phone]);
+  if (exists.rows[0]) return res.status(400).json({ error: 'Ya existe una cuenta con ese teléfono' });
+  const { rows } = await pool.query(
+    'INSERT INTO clients (name, phone, password_hash, shop_name) VALUES ($1, $2, $3, $4) RETURNING id, name, phone, shop_name',
+    [name.trim(), phone.trim(), await A.hashPassword(password), (shopName || '').trim()]
+  );
+  const token = await A.createSession('client_sessions', 'client_id', rows[0].id);
+  res.json({ token, client: rows[0] });
+}));
+
+app.post('/api/clients/login', asyncH(async (req, res) => {
+  const { phone, password } = req.body || {};
+  const { rows } = await pool.query('SELECT * FROM clients WHERE phone = $1', [phone]);
+  if (!rows[0] || !(await A.checkPassword(password || '', rows[0].password_hash))) {
+    return res.status(401).json({ error: 'Teléfono o contraseña incorrectos' });
+  }
+  const token = await A.createSession('client_sessions', 'client_id', rows[0].id);
+  res.json({ token, client: { id: rows[0].id, name: rows[0].name, phone: rows[0].phone, shop_name: rows[0].shop_name } });
+}));
+
+app.get('/api/clients/session', A.requireClient, (req, res) => {
+  const c = req.client;
+  res.json({ client: { id: c.id, name: c.name, phone: c.phone, shop_name: c.shop_name } });
+});
+
+app.post('/api/clients/logout', A.requireClient, asyncH(async (req, res) => {
+  await pool.query('DELETE FROM client_sessions WHERE token = $1', [req.session.token]);
+  res.json({ ok: true });
+}));
+
+app.patch('/api/clients/floreria', A.requireClient, asyncH(async (req, res) => {
+  const { shopName, name } = req.body || {};
+  const { rows } = await pool.query(
+    'UPDATE clients SET shop_name = $1, name = $2 WHERE id = $3 RETURNING id, name, phone, shop_name',
+    [(shopName || '').trim(), (name || req.client.name).trim(), req.client.id]
+  );
+  res.json({ client: rows[0] });
+}));
+
+// ---------- catalog ----------
+app.get('/api/flowers', asyncH(async (req, res) => {
+  const { rows } = await pool.query(
+    'SELECT id, name, presentation, unit_label, mayoreo_price, menudeo_price, min_mayoreo_qty, available_mayoreo, available_menudeo, photo_url FROM flowers WHERE active ORDER BY sort_order, id'
+  );
+  res.json({ flowers: rows });
+}));
+
+app.get('/api/flowers/admin', A.requireOwner, asyncH(async (req, res) => {
+  const { rows } = await pool.query('SELECT * FROM flowers ORDER BY sort_order, id');
+  res.json({ flowers: rows });
+}));
+
+app.post('/api/flowers', A.requireOwner, asyncH(async (req, res) => {
+  const f = req.body || {};
+  if (!f.name) return res.status(400).json({ error: 'Nombre obligatorio' });
+  if (f.id) {
+    const { rows } = await pool.query(
+      `UPDATE flowers SET name=$1, presentation=$2, unit_label=$3, mayoreo_price=$4, menudeo_price=$5,
+       min_mayoreo_qty=$6, available_mayoreo=$7, available_menudeo=$8, active=$9, sort_order=$10, photo_url=$11
+       WHERE id=$12 RETURNING *`,
+      [f.name, f.presentation || '', f.unitLabel || 'paquete', f.mayoreoPrice ?? null, f.menudeoPrice ?? null,
+       f.minMayoreoQty || 10, f.availableMayoreo !== false, f.availableMenudeo !== false,
+       f.active !== false, f.sortOrder || 0, f.photoUrl || '', f.id]
+    );
+    return res.json({ flower: rows[0] });
+  }
+  const { rows } = await pool.query(
+    `INSERT INTO flowers (name, presentation, unit_label, mayoreo_price, menudeo_price, min_mayoreo_qty,
+     available_mayoreo, available_menudeo, sort_order, photo_url)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
+    [f.name, f.presentation || '', f.unitLabel || 'paquete', f.mayoreoPrice ?? null, f.menudeoPrice ?? null,
+     f.minMayoreoQty || 10, f.availableMayoreo !== false, f.availableMenudeo !== false, f.sortOrder || 0, f.photoUrl || '']
+  );
+  res.json({ flower: rows[0] });
+}));
+
+// ---------- gallery ----------
+const GALLERY_SECTIONS = ['Ramos de rosas', 'Ramos de gerberas', 'Ramos mixtos', 'Arreglos', 'Centros de mesa', 'Ramos XV años', 'Ramos p/ boda', 'Arreglos de templo'];
+app.get('/api/gallery', asyncH(async (req, res) => {
+  const { rows } = await pool.query('SELECT * FROM gallery_items WHERE active ORDER BY section, sort_order, id');
+  res.json({ sections: GALLERY_SECTIONS, items: rows });
+}));
+app.post('/api/gallery', A.requireOwner, asyncH(async (req, res) => {
+  const { section, title, photoUrl } = req.body || {};
+  if (!section || !title) return res.status(400).json({ error: 'Sección y título obligatorios' });
+  const { rows } = await pool.query(
+    'INSERT INTO gallery_items (section, title, photo_url) VALUES ($1,$2,$3) RETURNING *',
+    [section, title, photoUrl || '']
+  );
+  res.json({ item: rows[0] });
+}));
+app.delete('/api/gallery/:id', A.requireOwner, asyncH(async (req, res) => {
+  await pool.query('DELETE FROM gallery_items WHERE id = $1', [req.params.id]);
+  res.json({ ok: true });
+}));
+
+// ---------- orders ----------
+app.post('/api/orders', A.requireClient, asyncH(async (req, res) => {
+  const b = req.body || {};
+  const floreria = isFloreria(req.client);
+  if (floreria && b.kind !== 'mayoreo') return res.status(403).json({ error: 'Las cuentas Tengo Florería solo pueden pedir mayoreo' });
+  if (!floreria && b.kind === 'mayoreo') return res.status(403).json({ error: 'Las cuentas de ramos no pueden pedir mayoreo' });
+  if (!['mayoreo', 'menudeo', 'arreglo'].includes(b.kind)) return res.status(400).json({ error: 'Tipo de pedido inválido' });
+
+  // 3-hour rule for menudeo/arreglo
+  if ((b.kind === 'menudeo' || b.kind === 'arreglo') && b.deliveryDatetime) {
+    const dt = new Date(b.deliveryDatetime);
+    if (dt.getTime() - Date.now() < 3 * 60 * 60 * 1000) {
+      return res.status(400).json({ error: 'Pide con mínimo 3 horas de anticipación, o comunícate con un socio para entrega inmediata' });
+    }
+  }
+  const { rows } = await pool.query(
+    `INSERT INTO orders (client_id, kind, ramo_id, occasion, description, budget, delivery_date,
+     delivery_datetime, delivery_address, recipient_name, requester_name, notes)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
+    [req.client.id, b.kind, b.ramoId || null, b.occasion || '', b.description || '', b.budget ?? null,
+     b.deliveryDate || null, b.deliveryDatetime || null, b.deliveryAddress || '', b.recipientName || '',
+     b.requesterName || '', b.notes || '']
+  );
+  const order = rows[0];
+  for (const it of (b.items || [])) {
+    const fl = it.flowerId ? (await pool.query('SELECT name, unit_label FROM flowers WHERE id = $1', [it.flowerId])).rows[0] : null;
+    await pool.query(
+      'INSERT INTO order_items (order_id, flower_id, label, qty, unit_label) VALUES ($1,$2,$3,$4,$5)',
+      [order.id, it.flowerId || null, fl ? fl.name : 'Flor', it.qty, fl ? fl.unit_label : 'paquete']
+    );
+  }
+  for (const mi of (b.manualItems || [])) {
+    await pool.query(
+      'INSERT INTO order_items (order_id, flower_id, label, qty, unit_label) VALUES ($1,$2,$3,$4,$5)',
+      [order.id, null, mi.name, mi.qty, mi.unitLabel || 'paquete']
+    );
+  }
+  for (const ph of (b.referencePhotos || []).slice(0, 3)) {
+    if (ph.dataBase64 && ph.mimeType) {
+      await pool.query('INSERT INTO order_photos (order_id, mime_type, data_base64) VALUES ($1,$2,$3)',
+        [order.id, ph.mimeType, ph.dataBase64]);
+    }
+  }
+  if (b.kind === 'mayoreo') {
+    await notifyOwner('mayoreo_nuevo', 'Nuevo pedido mayoreo', `Pedido #${order.id} de ${req.client.shop_name || req.client.name}`, order.id);
+  }
+  res.json({ order: await orderWithDetails(order.id) });
+}));
+
+app.get('/api/orders/mine', A.requireClient, asyncH(async (req, res) => {
+  const { rows } = await pool.query('SELECT id FROM orders WHERE client_id = $1 ORDER BY created_at DESC', [req.client.id]);
+  const orders = [];
+  for (const r of rows) orders.push(await orderWithDetails(r.id));
+  res.json({ orders });
+}));
+
+app.get('/api/orders', A.requireOwner, asyncH(async (req, res) => {
+  const { rows } = await pool.query("SELECT id FROM orders WHERE status <> 'entregado' ORDER BY created_at DESC");
+  const orders = [];
+  for (const r of rows) orders.push(await orderWithDetails(r.id));
+  res.json({ orders });
+}));
+
+app.get('/api/orders/delivered', A.requireOwner, asyncH(async (req, res) => {
+  const { rows } = await pool.query("SELECT id FROM orders WHERE status = 'entregado' ORDER BY delivered_at DESC NULLS LAST");
+  const orders = [];
+  for (const r of rows) orders.push(await orderWithDetails(r.id));
+  res.json({ orders });
+}));
+
+app.patch('/api/orders/:id/status', A.requireOwner, asyncH(async (req, res) => {
+  const { status } = req.body || {};
+  if (!ORDER_STATUSES.includes(status)) return res.status(400).json({ error: 'Estatus inválido' });
+  const o = await orderWithDetails(req.params.id);
+  if (!o) return res.status(404).json({ error: 'Pedido no encontrado' });
+  if (status === 'entregado') {
+    await pool.query("UPDATE orders SET status='entregado', delivered_at=now(), delivered_by='VeMe (dueño)' WHERE id=$1", [o.id]);
+    // Delivered orders leave Pedidos; purchase list rebuilds from active orders only (computed live).
+  } else {
+    await pool.query('UPDATE orders SET status=$1 WHERE id=$2', [status, o.id]);
+  }
+  res.json({ order: await orderWithDetails(o.id) });
+}));
+
+// Owner: priced nota
+app.post('/api/orders/:id/nota', A.requireOwner, asyncH(async (req, res) => {
+  const { lines, send } = req.body || {};
+  if (!Array.isArray(lines) || !lines.length) return res.status(400).json({ error: 'La nota necesita al menos una línea' });
+  const o = await orderWithDetails(req.params.id);
+  if (!o) return res.status(404).json({ error: 'Pedido no encontrado' });
+  await pool.query('DELETE FROM note_lines WHERE order_id = $1', [o.id]);
+  for (const l of lines) {
+    await pool.query('INSERT INTO note_lines (order_id, label, qty, unit_price) VALUES ($1,$2,$3,$4)',
+      [o.id, l.label, l.qty, l.unitPricePesos]);
+  }
+  await pool.query('UPDATE orders SET note_sent = $1 WHERE id = $2', [!!send, o.id]);
+  res.json({ order: await orderWithDetails(o.id) });
+}));
+
+// ---------- purchase list + distribution ----------
+async function computePurchaseList() {
+  const { rows } = await pool.query(
+    `SELECT oi.label, oi.unit_label, SUM(oi.qty) AS qty, COUNT(DISTINCT oi.order_id) AS orders
+     FROM order_items oi JOIN orders o ON o.id = oi.order_id
+     WHERE o.status NOT IN ('entregado','cancelado','devuelto')
+     GROUP BY oi.label, oi.unit_label ORDER BY oi.label`
+  );
+  const veme = await pool.query('SELECT * FROM owner_purchase_items ORDER BY id');
+  return { items: rows, vemeItems: veme.rows };
+}
+app.get('/api/purchase-list', A.requireOwner, asyncH(async (req, res) => res.json(await computePurchaseList())));
+
+app.post('/api/purchase-list/owner-item', A.requireOwner, asyncH(async (req, res) => {
+  const { flowerName, qty, unitLabel } = req.body || {};
+  if (!flowerName || !qty) return res.status(400).json({ error: 'Flor y cantidad obligatorias' });
+  const { rows } = await pool.query(
+    'INSERT INTO owner_purchase_items (flower_name, qty, unit_label) VALUES ($1,$2,$3) RETURNING *',
+    [flowerName, qty, unitLabel || 'paquete']
+  );
+  res.json({ item: rows[0] });
+}));
+app.delete('/api/purchase-list/owner-item/:id', A.requireOwner, asyncH(async (req, res) => {
+  await pool.query('DELETE FROM owner_purchase_items WHERE id = $1', [req.params.id]);
+  res.json({ ok: true });
+}));
+
+app.get('/api/distribution', A.requireOwner, asyncH(async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT o.id AS order_id, o.kind, c.name AS client_name, c.shop_name, oi.label, oi.unit_label,
+            SUM(oi.qty) AS qty, COALESCE(dm.handed_out, false) AS handed_out
+     FROM order_items oi JOIN orders o ON o.id = oi.order_id
+     JOIN clients c ON c.id = o.client_id
+     LEFT JOIN distribution_marks dm ON dm.order_id = oi.order_id AND dm.flower_key = oi.label
+     WHERE o.status NOT IN ('entregado','cancelado','devuelto')
+     GROUP BY o.id, o.kind, c.name, c.shop_name, oi.label, oi.unit_label, dm.handed_out
+     ORDER BY oi.label, o.id`
+  );
+  const veme = await pool.query('SELECT * FROM owner_purchase_items ORDER BY id');
+  res.json({ portions: rows, vemePortions: veme.rows });
+}));
+
+app.post('/api/distribution/handed-out', A.requireOwner, asyncH(async (req, res) => {
+  const { orderId, flowerKey, handedOut } = req.body || {};
+  await pool.query(
+    `INSERT INTO distribution_marks (order_id, flower_key, handed_out) VALUES ($1,$2,$3)
+     ON CONFLICT (order_id, flower_key) DO UPDATE SET handed_out = $3`,
+    [orderId, flowerKey, !!handedOut]
+  );
+  res.json({ ok: true });
+}));
+app.post('/api/distribution/owner-handed-out', A.requireOwner, asyncH(async (req, res) => {
+  const { id, handedOut } = req.body || {};
+  await pool.query('UPDATE owner_purchase_items SET handed_out = $1 WHERE id = $2', [!!handedOut, id]);
+  res.json({ ok: true });
+}));
+
+module.exports = app;
+
+// ---------- workers (Personal) ----------
+app.post('/api/workers/login', asyncH(async (req, res) => {
+  const { username, password } = req.body || {};
+  const { rows } = await pool.query('SELECT * FROM workers WHERE username = $1 AND active', [username]);
+  if (!rows[0] || !(await A.checkPassword(password || '', rows[0].password_hash))) {
+    return res.status(401).json({ error: 'Usuario o contraseña incorrectos' });
+  }
+  const token = await A.createSession('worker_sessions', 'worker_id', rows[0].id);
+  res.json({ token, worker: { id: rows[0].id, name: rows[0].name, username: rows[0].username } });
+}));
+
+app.get('/api/workers/session', A.requireWorkerOrOwner, (req, res) => {
+  if (req.owner) return res.json({ owner: true });
+  res.json({ worker: { id: req.worker.id, name: req.worker.name, username: req.worker.username } });
+});
+
+app.post('/api/workers/logout', A.requireWorkerOrOwner, asyncH(async (req, res) => {
+  if (req.worker) await pool.query('DELETE FROM worker_sessions WHERE token = $1', [A.bearer(req)]);
+  res.json({ ok: true });
+}));
+
+app.get('/api/workers', A.requireOwner, asyncH(async (req, res) => {
+  const { rows } = await pool.query('SELECT id, name, username, active, created_at FROM workers ORDER BY name');
+  res.json({ workers: rows });
+}));
+
+app.post('/api/workers', A.requireOwner, asyncH(async (req, res) => {
+  const { name, username, password } = req.body || {};
+  if (!name || !username || !password) return res.status(400).json({ error: 'Nombre, usuario y contraseña obligatorios' });
+  const { rows } = await pool.query(
+    'INSERT INTO workers (name, username, password_hash) VALUES ($1,$2,$3) RETURNING id, name, username, active',
+    [name.trim(), username.trim(), await A.hashPassword(password)]
+  );
+  res.json({ worker: rows[0] });
+}));
+
+app.patch('/api/workers/:id/active', A.requireOwner, asyncH(async (req, res) => {
+  const { active } = req.body || {};
+  const { rows } = await pool.query('UPDATE workers SET active = $1 WHERE id = $2 RETURNING id, name, username, active', [!!active, req.params.id]);
+  res.json({ worker: rows[0] });
+}));
+
+app.delete('/api/workers/:id', A.requireOwner, asyncH(async (req, res) => {
+  // Name stays in order history (taken_by / delivered_by are plain text).
+  await pool.query('DELETE FROM worker_sessions WHERE worker_id = $1', [req.params.id]);
+  await pool.query('DELETE FROM workers WHERE id = $1', [req.params.id]);
+  res.json({ ok: true });
+}));
+
+// Worker day schedule: active orders, ramos/arreglos by delivery time first.
+app.get('/api/workers/schedule', A.requireWorkerOrOwner, asyncH(async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT o.*, c.name AS client_name, c.phone AS client_phone, c.shop_name
+     FROM orders o JOIN clients c ON c.id = o.client_id
+     WHERE o.status NOT IN ('entregado','cancelado','devuelto')
+     ORDER BY (o.delivery_datetime IS NULL), o.delivery_datetime, o.created_at`
+  );
+  const orders = [];
+  for (const r of rows) {
+    const d = await orderWithDetails(r.id);
+    orders.push({ ...d, clientName: r.client_name, clientPhone: r.client_phone, shopName: r.shop_name });
+  }
+  // Delayed-order block: a worker with an overdue order they took cannot take another.
+  let blocked = false;
+  if (req.worker) {
+    const overdue = orders.some((o) => o.taken_by === req.worker.name && o.delivery_datetime && new Date(o.delivery_datetime) < new Date() && o.status !== 'entregado');
+    blocked = overdue;
+  }
+  res.json({ orders, delayedBlocked: blocked });
+}));
+
+// Worker selects an order (only they can then deliver it).
+app.post('/api/orders/:id/claim', A.requireWorkerOrOwner, asyncH(async (req, res) => {
+  const o = await orderWithDetails(req.params.id);
+  if (!o) return res.status(404).json({ error: 'Pedido no encontrado' });
+  if (o.taken_by && o.taken_by !== req.staffName) return res.status(400).json({ error: `Este pedido ya lo tomó ${o.taken_by}` });
+  if (req.worker) {
+    const { rows } = await pool.query(
+      `SELECT id FROM orders WHERE taken_by = $1 AND delivery_datetime < now()
+       AND status NOT IN ('entregado','cancelado','devuelto') AND id <> $2`,
+      [req.worker.name, o.id]
+    );
+    if (rows.length) return res.status(400).json({ error: 'Tienes un pedido atrasado; termínalo o cancélalo con autorización antes de tomar otro' });
+  }
+  await pool.query('UPDATE orders SET taken_by = $1, taken_at = now() WHERE id = $2', [req.staffName, o.id]);
+  res.json({ order: await orderWithDetails(o.id) });
+}));
+
+// Worker advances an order (delivery only by the one who claimed it).
+app.post('/api/orders/:id/worker-status', A.requireWorkerOrOwner, asyncH(async (req, res) => {
+  const { status } = req.body || {};
+  if (!['confirmado', 'en_preparacion', 'listo', 'entregado'].includes(status)) return res.status(400).json({ error: 'Estatus inválido' });
+  const o = await orderWithDetails(req.params.id);
+  if (!o) return res.status(404).json({ error: 'Pedido no encontrado' });
+  if (status === 'entregado') {
+    if (o.taken_by && o.taken_by !== req.staffName && !req.owner) {
+      return res.status(403).json({ error: 'Solo quien seleccionó el pedido puede entregarlo' });
+    }
+    await pool.query("UPDATE orders SET status='entregado', delivered_at=now(), delivered_by=$1 WHERE id=$2", [req.staffName, o.id]);
+  } else {
+    await pool.query('UPDATE orders SET status=$1 WHERE id=$2', [status, o.id]);
+  }
+  res.json({ order: await orderWithDetails(o.id) });
+}));
+
+// ---------- authorization requests ----------
+app.post('/api/orders/:id/request-authorization', A.requireWorkerOrOwner, asyncH(async (req, res) => {
+  const { type, reason } = req.body || {};
+  if (!['cancelacion', 'devolucion'].includes(type)) return res.status(400).json({ error: 'Tipo inválido' });
+  const o = await orderWithDetails(req.params.id);
+  if (!o) return res.status(404).json({ error: 'Pedido no encontrado' });
+  const { rows } = await pool.query(
+    `INSERT INTO authorization_requests (order_id, worker_id, worker_name, type, reason)
+     VALUES ($1,$2,$3,$4,$5) RETURNING *`,
+    [o.id, req.worker ? req.worker.id : null, req.staffName, type, reason || '']
+  );
+  await notifyOwner('solicitud', `Solicitud de ${type}`, `${req.staffName} pide ${type} del pedido #${o.id}: ${reason || ''}`, o.id);
+  res.json({ request: rows[0] });
+}));
+
+app.get('/api/authorization-requests', A.requireWorkerOrOwner, asyncH(async (req, res) => {
+  const q = req.owner
+    ? 'SELECT * FROM authorization_requests ORDER BY created_at DESC'
+    : 'SELECT * FROM authorization_requests WHERE worker_id = $1 ORDER BY created_at DESC';
+  const { rows } = await pool.query(q, req.owner ? [] : [req.worker.id]);
+  res.json({ requests: rows });
+}));
+
+app.post('/api/authorization-requests/:id/decide', A.requireOwner, asyncH(async (req, res) => {
+  const { approve } = req.body || {};
+  const { rows } = await pool.query('SELECT * FROM authorization_requests WHERE id = $1', [req.params.id]);
+  const r = rows[0];
+  if (!r) return res.status(404).json({ error: 'Solicitud no encontrada' });
+  await pool.query("UPDATE authorization_requests SET status = $1, decided_at = now() WHERE id = $2", [approve ? 'aprobada' : 'rechazada', r.id]);
+  if (approve && r.type === 'cancelacion') {
+    await pool.query("UPDATE orders SET status='cancelado' WHERE id=$1", [r.order_id]);
+  }
+  if (approve && r.type === 'devolucion') {
+    await pool.query("UPDATE orders SET status='devuelto' WHERE id=$1", [r.order_id]);
+  }
+  await pool.query(
+    "INSERT INTO notifications (audience, type, title, body, order_id) VALUES ('worker', 'solicitud', $1, $2, $3)",
+    [`Solicitud ${approve ? 'aprobada' : 'rechazada'}`, `Tu solicitud de ${r.type} del pedido #${r.order_id} fue ${approve ? 'aprobada' : 'rechazada'}`, r.order_id]
+  );
+  res.json({ ok: true });
+}));
+
+// ---------- notifications & 1-hour alerts ----------
+app.get('/api/notifications/owner', A.requireOwner, asyncH(async (req, res) => {
+  const { rows } = await pool.query("SELECT * FROM notifications WHERE audience='owner' ORDER BY created_at DESC LIMIT 50");
+  res.json({ notifications: rows });
+}));
+
+app.get('/api/notifications/worker', A.requireWorkerOrOwner, asyncH(async (req, res) => {
+  // 1-hour alerts, computed on read (one per order, deduped by type+order).
+  const { rows } = await pool.query(
+    `SELECT * FROM orders WHERE kind IN ('menudeo','arreglo') AND status NOT IN ('entregado','cancelado','devuelto')
+     AND delivery_datetime IS NOT NULL AND delivery_datetime <= now() + interval '1 hour'
+     AND delivery_datetime >= now() - interval '30 minutes'`
+  );
+  for (const o of rows) {
+    await pool.query(
+      `INSERT INTO notifications (audience, type, title, body, order_id)
+       SELECT 'worker','entrega_1h', $1, $2, $3
+       WHERE NOT EXISTS (SELECT 1 FROM notifications WHERE audience='worker' AND type='entrega_1h' AND order_id=$3 AND created_at > now() - interval '2 hours')`,
+      [`Entrega en menos de 1 hora — pedido #${o.id}`, `Ramo/arreglo para ${o.recipient_name || 'cliente'} a las ${o.delivery_datetime}`, o.id]
+    );
+  }
+  const list = await pool.query("SELECT * FROM notifications WHERE audience='worker' ORDER BY created_at DESC LIMIT 50");
+  res.json({ notifications: list.rows });
+}));
+
+app.post('/api/notifications/:id/read', A.requireWorkerOrOwner, asyncH(async (req, res) => {
+  await pool.query('UPDATE notifications SET read = true WHERE id = $1', [req.params.id]);
+  res.json({ ok: true });
+}));
+
+// ---------- conversations (immediate-delivery ramos) ----------
+app.post('/api/conversations', A.requireClient, asyncH(async (req, res) => {
+  if (isFloreria(req.client)) return res.status(403).json({ error: 'Las cuentas Tengo Florería no usan conversaciones' });
+  const { message } = req.body || {};
+  let { rows } = await pool.query(
+    'SELECT * FROM conversations WHERE client_id = $1 AND open ORDER BY id DESC LIMIT 1', [req.client.id]
+  );
+  let conv = rows[0];
+  if (!conv) {
+    const ins = await pool.query('INSERT INTO conversations (client_id) VALUES ($1) RETURNING *', [req.client.id]);
+    conv = ins.rows[0];
+  }
+  if (message) {
+    await pool.query(
+      "INSERT INTO messages (conversation_id, sender_kind, sender_name, body) VALUES ($1,'client',$2,$3)",
+      [conv.id, req.client.name, message]
+    );
+    await pool.query('UPDATE conversations SET updated_at = now() WHERE id = $1', [conv.id]);
+  }
+  res.json({ conversation: conv });
+}));
+
+app.get('/api/conversations/mine', A.requireClient, asyncH(async (req, res) => {
+  const { rows } = await pool.query('SELECT * FROM conversations WHERE client_id = $1 ORDER BY updated_at DESC', [req.client.id]);
+  for (const c of rows) {
+    const m = await pool.query('SELECT * FROM messages WHERE conversation_id = $1 ORDER BY id', [c.id]);
+    c.messages = m.rows;
+  }
+  res.json({ conversations: rows });
+}));
+
+app.get('/api/conversations/staff', A.requireWorkerOrOwner, asyncH(async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT conv.*, c.name AS client_name, c.phone AS client_phone
+     FROM conversations conv JOIN clients c ON c.id = conv.client_id
+     ORDER BY conv.open DESC, conv.updated_at DESC`
+  );
+  for (const cv of rows) {
+    const m = await pool.query('SELECT * FROM messages WHERE conversation_id = $1 ORDER BY id', [cv.id]);
+    cv.messages = m.rows;
+  }
+  res.json({ conversations: rows, me: { kind: req.staffKind, name: req.staffName } });
+}));
+
+app.post('/api/conversations/:id/reply', A.requireWorkerOrOwner, asyncH(async (req, res) => {
+  const { message } = req.body || {};
+  const { rows } = await pool.query('SELECT * FROM conversations WHERE id = $1', [req.params.id]);
+  const conv = rows[0];
+  if (!conv) return res.status(404).json({ error: 'Conversación no encontrada' });
+  if (!conv.open) return res.status(400).json({ error: 'Conversación cerrada' });
+  if (conv.attendant_kind && conv.attendant_name !== req.staffName) {
+    return res.status(403).json({ error: `Esta conversación ya la atiende ${conv.attendant_name}` });
+  }
+  if (!conv.attendant_kind) {
+    await pool.query(
+      'UPDATE conversations SET attendant_kind = $1, attendant_name = $2, attendant_worker_id = $3 WHERE id = $4',
+      [req.staffKind, req.staffName, req.worker ? req.worker.id : null, conv.id]
+    );
+  }
+  await pool.query(
+    'INSERT INTO messages (conversation_id, sender_kind, sender_name, body) VALUES ($1,$2,$3,$4)',
+    [conv.id, req.staffKind, req.staffName, message]
+  );
+  await pool.query('UPDATE conversations SET updated_at = now() WHERE id = $1', [conv.id]);
+  res.json({ ok: true });
+}));
+
+app.post('/api/conversations/:id/close', A.requireWorkerOrOwner, asyncH(async (req, res) => {
+  const { rows } = await pool.query('SELECT * FROM conversations WHERE id = $1', [req.params.id]);
+  const conv = rows[0];
+  if (!conv) return res.status(404).json({ error: 'Conversación no encontrada' });
+  if (conv.attendant_kind && conv.attendant_name !== req.staffName && !req.owner) {
+    return res.status(403).json({ error: 'Solo quien atiende la conversación (o el dueño) puede cerrarla' });
+  }
+  await pool.query('UPDATE conversations SET open = false WHERE id = $1', [conv.id]);
+  res.json({ ok: true });
+}));
+
+app.post('/api/conversations/:id/message', A.requireClient, asyncH(async (req, res) => {
+  const { message } = req.body || {};
+  const { rows } = await pool.query('SELECT * FROM conversations WHERE id = $1 AND client_id = $2', [req.params.id, req.client.id]);
+  if (!rows[0]) return res.status(404).json({ error: 'Conversación no encontrada' });
+  if (!rows[0].open) return res.status(400).json({ error: 'Conversación cerrada' });
+  await pool.query(
+    "INSERT INTO messages (conversation_id, sender_kind, sender_name, body) VALUES ($1,'client',$2,$3)",
+    [req.params.id, req.client.name, message]
+  );
+  await pool.query('UPDATE conversations SET updated_at = now() WHERE id = $1', [req.params.id]);
+  res.json({ ok: true });
+}));
+
+// ---------- error handler ----------
+app.use((err, req, res, _next) => {
+  console.error('[api]', err);
+  res.status(500).json({ error: 'Error del servidor' });
+});
