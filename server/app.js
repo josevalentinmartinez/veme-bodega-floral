@@ -223,6 +223,60 @@ app.get('/api/orders/mine', A.requireClient, asyncH(async (req, res) => {
   res.json({ orders });
 }));
 
+// ---------- manual orders (owner logs orders that arrive outside the website,
+// e.g. via Facebook Messenger / WhatsApp / in store) ----------
+// Creates a normal order row + order item + the priced nota lines, so the
+// manual order shows up in Bodega → Pedidos, in Lista de compra /
+// Repartición while active, and in Historial once marked entregado — exactly
+// like a website order. No client account is needed: manual orders hang off
+// a shared "Cliente externo" row; the real client name travels in
+// requester_name / recipient_name and the origin in orders.channel.
+app.post('/api/orders/manual', A.requireOwner, asyncH(async (req, res) => {
+  const b = req.body || {};
+  const clientName = (b.clientName || '').trim();
+  const description = (b.product || b.description || '').trim();
+  const channel = (b.channel || '').trim();
+  const ramoAmount = Number(b.ramoAmount) || 0;
+  const deliveryAmount = Number(b.deliveryAmount) || 0;
+  if (!clientName || !description) return res.status(400).json({ error: 'Cliente y producto son obligatorios' });
+  if (ramoAmount < 0 || deliveryAmount < 0) return res.status(400).json({ error: 'Los montos no pueden ser negativos' });
+  const status = b.status === 'entregado' ? 'entregado' : 'nuevo';
+
+  let ext = await pool.query("SELECT id FROM clients WHERE phone = '0000000000'");
+  if (!ext.rows[0]) {
+    const ins = await pool.query(
+      "INSERT INTO clients (name, phone, password_hash, shop_name) VALUES ('Cliente externo', '0000000000', $1, '') ON CONFLICT (phone) DO NOTHING RETURNING id",
+      [await A.hashPassword(A.newToken())]
+    );
+    ext = ins.rows.length ? ins : await pool.query("SELECT id FROM clients WHERE phone = '0000000000'");
+  }
+  const { rows } = await pool.query(
+    `INSERT INTO orders (client_id, kind, status, channel, description, delivery_date,
+     recipient_name, requester_name, notes, delivered_at, delivered_by)
+     VALUES ($1,'menudeo',$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
+    [ext.rows[0].id, status, channel, description, b.deliveryDate || null, clientName, clientName,
+     (b.notes || '').trim(), status === 'entregado' ? new Date() : null,
+     status === 'entregado' ? 'VeMe (dueño)' : null]
+  );
+  const order = rows[0];
+  await pool.query(
+    'INSERT INTO order_items (order_id, flower_id, label, qty, unit_label) VALUES ($1,NULL,$2,1,$3)',
+    [order.id, description, 'ramo']
+  );
+  // The prices are already agreed with the client: store them as the priced
+  // nota so Pedidos / Imprimir nota show the same totals as the register.
+  // The total is the sum of the nota lines (ramo + envío).
+  if (ramoAmount > 0) {
+    await pool.query('INSERT INTO note_lines (order_id, label, qty, unit_price) VALUES ($1,$2,1,$3)',
+      [order.id, description, ramoAmount]);
+  }
+  if (deliveryAmount > 0) {
+    await pool.query("INSERT INTO note_lines (order_id, label, qty, unit_price) VALUES ($1,'Envío a domicilio',1,$2)",
+      [order.id, deliveryAmount]);
+  }
+  res.json({ order: await orderWithDetails(order.id) });
+}));
+
 app.get('/api/orders', A.requireOwner, asyncH(async (req, res) => {
   const { rows } = await pool.query("SELECT id FROM orders WHERE status <> 'entregado' ORDER BY created_at DESC");
   const orders = [];
