@@ -2,8 +2,9 @@
 // Port of the original Muse artifact (veme-bodega-floral v19) look and behavior:
 // Menudeo hero + garden + gallery menu + arreglo form + entrega inmediata +
 // care tips + moto banner + contact; Tengo Florería with truck banner;
-// Mis pedidos; Personal; Bodega (8 sub-tabs). No public price catalog:
-// prices are quoted by message and the nota carries the final prices.
+// Mis pedidos (solo con sesión de cliente); Personal y Bodega solo por URL
+// directa #personal / #bodega, sin botón ni enlace visible. No public price
+// catalog: prices are quoted by message and the nota carries the final prices.
 const api = async (path, opts = {}) => {
   const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
   const t = localStorage.getItem('veme_client_token');
@@ -49,20 +50,41 @@ const fmtDate = (v) => {
 };
 
 // ---------- tabs ----------
-document.querySelectorAll('#tabs button').forEach((b) => {
-  b.onclick = () => {
-    document.querySelectorAll('#tabs button').forEach((x) => x.classList.remove('active'));
-    document.querySelectorAll('section.tab').forEach((x) => x.classList.remove('active'));
-    b.classList.add('active');
-    document.getElementById('tab-' + b.dataset.tab).classList.add('active');
-    if (b.dataset.tab === 'pedidos') loadMyOrders();
-    if (b.dataset.tab === 'bodega') renderOwnerAuth();
-    if (b.dataset.tab === 'personal') renderWorkerAuth();
-    if (b.dataset.tab === 'floreria') renderFloreriaGate();
-    window.scrollTo({ top: 0 });
-  };
-});
-function goTab(tab) { document.querySelector(`#tabs button[data-tab="${tab}"]`).click(); }
+// Navegación visible: solo Menudeo, Tengo Florería y (con sesión) Mis pedidos.
+// Personal y Bodega no tienen botón ni enlace visible en la página: solo se
+// abren con la URL directa #personal o #bodega (ver hash routing abajo).
+const VALID_TABS = ['menudeo', 'floreria', 'pedidos', 'personal', 'bodega'];
+function switchTab(tab) {
+  if (!VALID_TABS.includes(tab)) tab = 'menudeo';
+  document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x.dataset.tab === tab));
+  document.querySelectorAll('section.tab').forEach((x) => x.classList.remove('active'));
+  const sec = document.getElementById('tab-' + tab);
+  if (sec) sec.classList.add('active');
+  if (tab === 'pedidos') loadMyOrders();
+  if (tab === 'bodega') renderOwnerAuth();
+  if (tab === 'personal') renderWorkerAuth();
+  if (tab === 'floreria') renderFloreriaGate();
+  if (('#' + tab) !== location.hash) history.replaceState(null, '', '#' + tab);
+  window.scrollTo({ top: 0 });
+}
+document.querySelectorAll('#tabs button').forEach((b) => { b.onclick = () => switchTab(b.dataset.tab); });
+function goTab(tab) { switchTab(tab); }
+
+// ---------- hash routing (acceso directo a Personal / Bodega) ----------
+// Los paneles de Personal y Bodega se abren solo con su URL directa (enlace
+// privado para el dueño y el personal). No hay ningún enlace, botón ni menú
+// en la página que apunte a ellos.
+function tabFromHash() {
+  const t = (location.hash || '').replace('#', '');
+  return VALID_TABS.includes(t) ? t : 'menudeo';
+}
+window.addEventListener('hashchange', () => { switchTab(tabFromHash()); });
+
+// "Mis pedidos" solo existe en el menú cuando hay un cliente con sesión.
+function updateNavForAuth() {
+  const b = document.getElementById('tab-btn-pedidos');
+  if (b) b.style.display = me ? '' : 'none';
+}
 
 // ---------- garden bloom on scroll ----------
 if ('IntersectionObserver' in window) {
@@ -95,6 +117,7 @@ async function refreshMe() {
   renderAuthArea();
 }
 function renderAuthArea() {
+  updateNavForAuth();
   const area = $('#auth-area');
   if (me) {
     const badge = (me.shop_name || '').trim() ? 'Florería' : 'Cliente';
@@ -547,7 +570,10 @@ async function renderOwnerView(view) {
       const { orders } = await apiOwner('/api/orders');
       const may = orders.filter((o) => o.kind === 'mayoreo');
       const men = orders.filter((o) => o.kind !== 'mayoreo');
-      const renderList = (list) => list.map((o) => `<div class="card"><b>#${o.id}</b> · ${kindLabel(o.kind)} · ${esc(o.status)} · ${esc(o.client?.shop_name || o.client?.name || '')} · ${esc(o.client?.phone || '')}
+      const renderList = (list) => list.map((o) => {
+        const who = o.channel ? (o.requester_name || o.client?.name || '') : (o.client?.shop_name || o.client?.name || '');
+        const chip = o.channel ? ` · <span class="chip">Manual · ${esc(o.channel)}</span>` : '';
+        return `<div class="card"><b>#${o.id}</b> · ${kindLabel(o.kind)} · ${esc(o.status)}${chip} · ${esc(who)} · ${esc(o.client?.phone || '')}
         <div class="muted">${o.items.map((i) => `${fmtQty(i.qty)} ${esc(i.label)}`).join(' · ') || esc(o.description || '')}</div>
         <div class="muted">Entrega: ${fmtDateTime(o.delivery_datetime || o.delivery_date)} · ${esc(o.delivery_address || '')} · Recibe: ${esc(o.recipient_name || '')}</div>
         ${o.ramoPhoto ? `<img src="${esc(o.ramoPhoto)}" class="order-photo" alt="Ramo del pedido">` : ''}
@@ -556,8 +582,24 @@ async function renderOwnerView(view) {
         <div class="row"><select id="st-${o.id}">${['nuevo', 'confirmado', 'en_preparacion', 'listo', 'entregado', 'cancelado'].map((s) => `<option ${s === o.status ? 'selected' : ''}>${s}</option>`).join('')}</select>
         <button class="ghost" onclick="setStatus(${o.id})">Cambiar estatus</button>
         <button class="ghost" onclick="editNota(${o.id})">Nota / precios</button></div>
-        <div id="nota-edit-${o.id}"></div></div>`).join('') || '<p class="muted">Sin pedidos.</p>';
-      box.innerHTML = `<h3>Mayoreo · Tengo Florería</h3>${renderList(may)}<h3>Menudeo y arreglos</h3>${renderList(men)}`;
+        <div id="nota-edit-${o.id}"></div></div>`;
+      }).join('') || '<p class="muted">Sin pedidos.</p>';
+      box.innerHTML = `<div class="card"><h3>Registrar pedido manual</h3>
+        <p class="muted">Para pedidos que llegan fuera de la página (Messenger, WhatsApp, tienda). Quedan guardados como un pedido más: aparecen aquí en Pedidos, en la Lista de compra y en Repartición, y en Historial cuando se marcan entregados.</p>
+        <div class="row"><input id="mo-client" placeholder="Cliente (ej. Lorena Elías)" style="max-width:220px">
+        <select id="mo-channel" style="max-width:160px"><option>Messenger</option><option>WhatsApp</option><option>Tienda</option><option>Otro</option></select></div>
+        <div class="row"><input id="mo-product" placeholder="Producto / descripción (ej. Ramo de 50 rosas)" style="flex:1;min-width:220px"></div>
+        <div class="row"><input id="mo-ramo" type="number" min="0" step="0.01" placeholder="Precio del ramo ($)" style="max-width:170px">
+        <input id="mo-delivery" type="number" min="0" step="0.01" placeholder="Costo de envío ($)" value="0" style="max-width:170px">
+        <input id="mo-total" type="number" placeholder="Total ($)" readonly style="max-width:170px"></div>
+        <div class="row"><input id="mo-date" type="date" style="max-width:180px">
+        <select id="mo-status" style="max-width:160px"><option value="nuevo">Pendiente</option><option value="entregado">Entregado</option></select></div>
+        <div class="row"><input id="mo-notes" placeholder="Notas (opcional)" style="flex:1;min-width:220px"></div>
+        <div class="row"><button class="primary" onclick="submitManualOrder()">Registrar pedido</button></div>
+        <div id="mo-msg" class="muted"></div></div>
+        <h3>Mayoreo · Tengo Florería</h3>${renderList(may)}<h3>Menudeo y arreglos</h3>${renderList(men)}`;
+      const calcMoTotal = () => { const t = document.getElementById('mo-total'); if (t) t.value = ((Number($('#mo-ramo').value) || 0) + (Number($('#mo-delivery').value) || 0)).toFixed(2); };
+      $('#mo-ramo').oninput = calcMoTotal; $('#mo-delivery').oninput = calcMoTotal; calcMoTotal();
       orders.forEach((o) => loadOwnerOrderPhotos(o));
     } else if (view === 'historial') {
       const { orders } = await apiOwner('/api/orders/delivered');
@@ -640,6 +682,25 @@ window.setStatus = async (id) => {
   await apiOwner(`/api/orders/${id}/status`, { method: 'PATCH', body: { status: document.getElementById('st-' + id).value } });
   renderOwnerView('pedidos');
 };
+window.submitManualOrder = async () => {
+  const msg = document.getElementById('mo-msg');
+  try {
+    const body = {
+      clientName: $('#mo-client').value.trim(),
+      channel: $('#mo-channel').value,
+      product: $('#mo-product').value.trim(),
+      ramoAmount: Number($('#mo-ramo').value) || 0,
+      deliveryAmount: Number($('#mo-delivery').value) || 0,
+      deliveryDate: $('#mo-date').value || null,
+      status: $('#mo-status').value,
+      notes: $('#mo-notes').value.trim(),
+    };
+    if (!body.clientName || !body.product) { if (msg) msg.textContent = 'Escribe el cliente y el producto.'; return; }
+    const r = await apiOwner('/api/orders/manual', { body });
+    alert(`Pedido manual #${r.order.id} registrado.`);
+    renderOwnerView('pedidos');
+  } catch (e) { if (msg) msg.textContent = e.message; else alert(e.message); }
+};
 window.editNota = async (id) => {
   const box = document.getElementById('nota-edit-' + id);
   box.innerHTML = `<textarea id="nota-lines-${id}" rows="3" placeholder="Una línea por renglón: cantidad, flor, precio — ej. 50, Rosas, 9"></textarea>
@@ -657,8 +718,10 @@ window.saveNota = async (id, send) => {
   renderOwnerView('pedidos');
 };
 window.printNotaOwner = async (id) => {
+  // Look in active orders and in Historial (delivered orders leave Pedidos).
   const { orders } = await apiOwner('/api/orders');
-  const o = orders.find((x) => x.id === id);
+  const { orders: delivered } = await apiOwner('/api/orders/delivered');
+  const o = orders.concat(delivered).find((x) => x.id === id);
   if (!o || !o.noteLines.length) { alert('Primero guarda la nota con precios.'); return; }
   const w = window.open('', '_blank');
   if (!w) { alert('Permite las ventanas emergentes para imprimir la nota.'); return; }
@@ -794,6 +857,8 @@ window.staffReply = async (id) => {
 // ---------- init ----------
 (async () => {
   await refreshMe();
+  // Respetar la URL directa con la que se abrió la página (#personal, #bodega, #pedidos, #floreria).
+  switchTab(tabFromHash());
   await loadCatalog();
   await loadGallery();
   renderArregloForm();
