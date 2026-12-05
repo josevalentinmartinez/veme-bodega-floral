@@ -68,8 +68,8 @@ CREATE TABLE IF NOT EXISTS flowers (
 
 -- Gallery ramos, grouped by section (Ramos de rosas, Ramos de gerberas,
 -- Ramos mixtos, Arreglos, Centros de mesa, Ramos XV años, Ramos p/ boda,
--- Arreglos de templo). Photos are re-uploaded by the owner in the new app;
--- the Muse artifact's photos do not carry over.
+-- Arreglos de templo). Photos are the owner's real photos, bundled in
+-- public/gallery/ (copied from the original Muse app).
 CREATE TABLE IF NOT EXISTS gallery_items (
   id SERIAL PRIMARY KEY,
   section TEXT NOT NULL,
@@ -216,23 +216,71 @@ WHERE NOT EXISTS (SELECT 1 FROM flowers WHERE name = 'Girasol');
 UPDATE flowers SET presentation = 'Manojo fresco', unit_label = 'manojo' WHERE name = 'Margarita' AND presentation = '';
 UPDATE flowers SET presentation = 'Tallo grande, recién cortado', unit_label = 'paquete' WHERE name = 'Girasol' AND presentation = '';
 
--- Seed gallery sections with the original counts (18 ramos total).
--- Photos are NOT bundled: the original ramo photos (ramo-01..13, centro-01..05)
--- live in the Muse artifact and must be re-uploaded by the owner; until then
--- the sections show the honest "Fotos muy pronto" / "Sin foto aún" state.
--- Titles are placeholders; the owner renames them when uploading the photos.
+-- Seed gallery with the real photos from the original Muse app
+-- (ramo-01..13, centro-01..05, in public/gallery/). Titles match the
+-- original gallery exactly. UPDATEs run FIRST so the live database's
+-- placeholder rows (photo_url = '') are fixed in place; the INSERT then
+-- only adds rows on a fresh database (WHERE NOT EXISTS on section+title).
+UPDATE gallery_items SET title = 'Ramo de rosas rosas', photo_url = '/gallery/ramo-04.jpg'
+  WHERE section = 'Ramos de rosas' AND sort_order = 1 AND photo_url = '';
+UPDATE gallery_items SET title = 'Ramo de rosas y lirio', photo_url = '/gallery/ramo-05.jpg'
+  WHERE section = 'Ramos de rosas' AND sort_order = 2 AND photo_url = '';
+UPDATE gallery_items SET title = 'Ramo de rosas azules y blancas', photo_url = '/gallery/ramo-06.jpg'
+  WHERE section = 'Ramos de rosas' AND sort_order = 3 AND photo_url = '';
+UPDATE gallery_items SET title = 'Ramo de rosas rojas', photo_url = '/gallery/ramo-09.jpg'
+  WHERE section = 'Ramos de rosas' AND sort_order = 4 AND photo_url = '';
+UPDATE gallery_items SET title = 'Ramo de rosas rojas y lirio blanco', photo_url = '/gallery/ramo-10.jpg'
+  WHERE section = 'Ramos de rosas' AND sort_order = 5 AND photo_url = '';
+UPDATE gallery_items SET title = 'Ramo de gerberas rosas', photo_url = '/gallery/ramo-03.jpg'
+  WHERE section = 'Ramos de gerberas' AND sort_order = 1 AND photo_url = '';
+UPDATE gallery_items SET title = 'Ramo de gerberas multicolor en papel rosa', photo_url = '/gallery/ramo-11.jpg'
+  WHERE section = 'Ramos de gerberas' AND sort_order = 2 AND photo_url = '';
+UPDATE gallery_items SET title = 'Ramo de gerberas multicolor en papel lila', photo_url = '/gallery/ramo-12.jpg'
+  WHERE section = 'Ramos de gerberas' AND sort_order = 3 AND photo_url = '';
+UPDATE gallery_items SET title = 'Ramo de gerberas en papel rosa', photo_url = '/gallery/ramo-13.jpg'
+  WHERE section = 'Ramos de gerberas' AND sort_order = 4 AND photo_url = '';
+UPDATE gallery_items SET title = 'Ramo de girasoles', photo_url = '/gallery/ramo-01.jpg'
+  WHERE section = 'Ramos mixtos' AND sort_order = 1 AND photo_url = '';
+UPDATE gallery_items SET title = 'Ramo de girasoles y rosas rojas', photo_url = '/gallery/ramo-02.jpg'
+  WHERE section = 'Ramos mixtos' AND sort_order = 2 AND photo_url = '';
+UPDATE gallery_items SET title = 'Ramo mixto en tonos rosas', photo_url = '/gallery/ramo-07.jpg'
+  WHERE section = 'Ramos mixtos' AND sort_order = 3 AND photo_url = '';
+UPDATE gallery_items SET title = 'Ramo de felicitación multicolor', photo_url = '/gallery/ramo-08.jpg'
+  WHERE section = 'Ramos mixtos' AND sort_order = 4 AND photo_url = '';
+UPDATE gallery_items SET title = 'Centro de mesa alto blanco', photo_url = '/gallery/centro-01.jpg'
+  WHERE section = 'Centros de mesa' AND sort_order = 1 AND photo_url = '';
+UPDATE gallery_items SET title = 'Centro de mesa alargado blanco', photo_url = '/gallery/centro-02.jpg'
+  WHERE section = 'Centros de mesa' AND sort_order = 2 AND photo_url = '';
+UPDATE gallery_items SET title = 'Centro de mesa en florero plateado', photo_url = '/gallery/centro-03.jpg'
+  WHERE section = 'Centros de mesa' AND sort_order = 3 AND photo_url = '';
+UPDATE gallery_items SET title = 'Centro de mesa en canasta de mimbre', photo_url = '/gallery/centro-04.jpg'
+  WHERE section = 'Centros de mesa' AND sort_order = 4 AND photo_url = '';
+UPDATE gallery_items SET title = 'Centro de mesa blanco con gerbera', photo_url = '/gallery/centro-05.jpg'
+  WHERE section = 'Centros de mesa' AND sort_order = 5 AND photo_url = '';
 INSERT INTO gallery_items (section, title, photo_url, sort_order)
-SELECT v.section, v.title, '', v.ord
+SELECT v.section, v.title, v.photo, v.ord
 FROM (VALUES
-  ('Ramos de rosas','Ramo de rosas 1',1),('Ramos de rosas','Ramo de rosas 2',2),
-  ('Ramos de rosas','Ramo de rosas 3',3),('Ramos de rosas','Ramo de rosas 4',4),
-  ('Ramos de rosas','Ramo de rosas 5',5),
-  ('Ramos de gerberas','Ramo de gerberas 1',1),('Ramos de gerberas','Ramo de gerberas 2',2),
-  ('Ramos de gerberas','Ramo de gerberas 3',3),('Ramos de gerberas','Ramo de gerberas 4',4),
-  ('Ramos mixtos','Ramo mixto 1',1),('Ramos mixtos','Ramo mixto 2',2),
-  ('Ramos mixtos','Ramo mixto 3',3),('Ramos mixtos','Ramo mixto 4',4),
-  ('Centros de mesa','Centro de mesa 1',1),('Centros de mesa','Centro de mesa 2',2),
-  ('Centros de mesa','Centro de mesa 3',3),('Centros de mesa','Centro de mesa 4',4),
-  ('Centros de mesa','Centro de mesa 5',5)
-) AS v(section, title, ord)
+  ('Ramos de rosas','Ramo de rosas rosas','/gallery/ramo-04.jpg',1),
+  ('Ramos de rosas','Ramo de rosas y lirio','/gallery/ramo-05.jpg',2),
+  ('Ramos de rosas','Ramo de rosas azules y blancas','/gallery/ramo-06.jpg',3),
+  ('Ramos de rosas','Ramo de rosas rojas','/gallery/ramo-09.jpg',4),
+  ('Ramos de rosas','Ramo de rosas rojas y lirio blanco','/gallery/ramo-10.jpg',5),
+  ('Ramos de gerberas','Ramo de gerberas rosas','/gallery/ramo-03.jpg',1),
+  ('Ramos de gerberas','Ramo de gerberas multicolor en papel rosa','/gallery/ramo-11.jpg',2),
+  ('Ramos de gerberas','Ramo de gerberas multicolor en papel lila','/gallery/ramo-12.jpg',3),
+  ('Ramos de gerberas','Ramo de gerberas en papel rosa','/gallery/ramo-13.jpg',4),
+  ('Ramos mixtos','Ramo de girasoles','/gallery/ramo-01.jpg',1),
+  ('Ramos mixtos','Ramo de girasoles y rosas rojas','/gallery/ramo-02.jpg',2),
+  ('Ramos mixtos','Ramo mixto en tonos rosas','/gallery/ramo-07.jpg',3),
+  ('Ramos mixtos','Ramo de felicitación multicolor','/gallery/ramo-08.jpg',4),
+  ('Centros de mesa','Centro de mesa alto blanco','/gallery/centro-01.jpg',1),
+  ('Centros de mesa','Centro de mesa alargado blanco','/gallery/centro-02.jpg',2),
+  ('Centros de mesa','Centro de mesa en florero plateado','/gallery/centro-03.jpg',3),
+  ('Centros de mesa','Centro de mesa en canasta de mimbre','/gallery/centro-04.jpg',4),
+  ('Centros de mesa','Centro de mesa blanco con gerbera','/gallery/centro-05.jpg',5)
+) AS v(section, title, photo, ord)
 WHERE NOT EXISTS (SELECT 1 FROM gallery_items WHERE section = v.section AND title = v.title);
+
+-- Catalog flowers use the owner's own photos, as in the original app.
+UPDATE flowers SET photo_url = '/gallery/margaritas.jpg' WHERE name = 'Margarita' AND (photo_url IS NULL OR photo_url = '');
+UPDATE flowers SET photo_url = '/gallery/girasoles.jpg' WHERE name = 'Girasol' AND (photo_url IS NULL OR photo_url = '');
