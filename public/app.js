@@ -579,6 +579,7 @@ async function renderOwnerView(view) {
         ${o.ramoPhoto ? `<img src="${esc(o.ramoPhoto)}" class="order-photo" alt="Ramo del pedido">` : ''}
         <div class="order-photos" id="photos-own-${o.id}"></div>
         <div class="muted">Tomado por: ${esc(o.taken_by || 'nadie')} · Entregado por: ${esc(o.delivered_by || '—')}</div>
+        ${o.channel && o.registered_by ? `<div class="muted">Registrado por: ${esc(o.registered_by)}</div>` : ''}
         <div class="row"><select id="st-${o.id}">${['nuevo', 'confirmado', 'en_preparacion', 'listo', 'entregado', 'cancelado'].map((s) => `<option ${s === o.status ? 'selected' : ''}>${s}</option>`).join('')}</select>
         <button class="ghost" onclick="setStatus(${o.id})">Cambiar estatus</button>
         <button class="ghost" onclick="editNota(${o.id})">Nota / precios</button></div>
@@ -603,7 +604,7 @@ async function renderOwnerView(view) {
       orders.forEach((o) => loadOwnerOrderPhotos(o));
     } else if (view === 'historial') {
       const { orders } = await apiOwner('/api/orders/delivered');
-      box.innerHTML = `<h3>Historial — entregados</h3>` + (orders.map((o) => `<div class="card"><b>#${o.id}</b> · ${kindLabel(o.kind)} · entregado ${fmtDateTime(o.delivered_at)} por ${esc(o.delivered_by || '')} · ${esc(o.client?.shop_name || o.client?.name || '')}</div>`).join('') || '<p class="muted">Sin entregas aún.</p>');
+      box.innerHTML = `<h3>Historial — entregados</h3>` + (orders.map((o) => `<div class="card"><b>#${o.id}</b> · ${kindLabel(o.kind)} · entregado ${fmtDateTime(o.delivered_at)} por ${esc(o.delivered_by || '')} · ${esc(o.client?.shop_name || o.client?.name || '')}${o.channel && o.registered_by ? ` · Registrado por: ${esc(o.registered_by)}` : ''}</div>`).join('') || '<p class="muted">Sin entregas aún.</p>');
     } else if (view === 'solicitudes') {
       const { requests } = await apiOwner('/api/authorization-requests');
       box.innerHTML = `<h3>Solicitudes</h3>` + (requests.map((r) => `<div class="card"><b>#${r.id}</b> · ${esc(r.type)} · pedido #${r.order_id} · ${esc(r.worker_name)} · ${esc(r.status)}
@@ -699,6 +700,25 @@ window.submitManualOrder = async () => {
     const r = await apiOwner('/api/orders/manual', { body });
     alert(`Pedido manual #${r.order.id} registrado.`);
     renderOwnerView('pedidos');
+  } catch (e) { if (msg) msg.textContent = e.message; else alert(e.message); }
+};
+window.submitStaffManualOrder = async () => {
+  const msg = document.getElementById('smo-msg');
+  try {
+    const body = {
+      clientName: $('#smo-client').value.trim(),
+      channel: $('#smo-channel').value,
+      product: $('#smo-product').value.trim(),
+      ramoAmount: Number($('#smo-ramo').value) || 0,
+      deliveryAmount: Number($('#smo-delivery').value) || 0,
+      deliveryDate: $('#smo-date').value || null,
+      status: $('#smo-status').value,
+      notes: $('#smo-notes').value.trim(),
+    };
+    if (!body.clientName || !body.product) { if (msg) msg.textContent = 'Escribe el cliente y el producto.'; return; }
+    const r = await apiStaff('/api/orders/manual-staff', { body });
+    alert(`Pedido manual #${r.order.id} registrado.`);
+    loadWorkerPanel();
   } catch (e) { if (msg) msg.textContent = e.message; else alert(e.message); }
 };
 window.editNota = async (id) => {
@@ -804,11 +824,25 @@ async function loadWorkerPanel() {
     $('#worker-chip').innerHTML = me.worker ? `<span class="auth-chip">👤 <b>${esc(me.worker.name)}</b> · @${esc(me.worker.username)}</span>` : '';
     const groups = {};
     orders.forEach((o) => { const k = dayLabel(o); (groups[k] = groups[k] || []).push(o); });
-    $('#worker-schedule').innerHTML = `<h3>Pedidos del día</h3>` + (delayedBlocked ? '<div class="warn">Tienes un pedido atrasado: no puedes seleccionar otro hasta entregarlo o cancelarlo con autorización.</div>' : '') +
-      Object.entries(groups).map(([day, list]) => `<div class="day-group"><h3>${esc(day)}</h3>` + list.map((o) => `<div class="card"><b>#${o.id}</b> · ${kindLabel(o.kind)} · ${esc(o.status)} · ${esc(o.clientName)} · ${esc(o.clientPhone || '')}
+    $('#worker-schedule').innerHTML = `<div class="card"><h3>Registrar pedido manual</h3>
+      <p class="muted">Para pedidos que llegan fuera de la página (Messenger, WhatsApp, tienda). Quedan guardados como un pedido más: aparecen en tus pedidos activos, en la Lista de compra y en Repartición, y en Historial cuando se marcan entregados. El dueño ve que lo registraste tú.</p>
+      <div class="row"><input id="smo-client" placeholder="Cliente (ej. Lorena Elías)" style="max-width:220px">
+      <select id="smo-channel" style="max-width:160px"><option>Messenger</option><option>WhatsApp</option><option>Tienda</option><option>Otro</option></select></div>
+      <div class="row"><input id="smo-product" placeholder="Producto / descripción (ej. Ramo de 50 rosas)" style="flex:1;min-width:220px"></div>
+      <div class="row"><input id="smo-ramo" type="number" min="0" step="0.01" placeholder="Precio del ramo ($)" style="max-width:170px">
+      <input id="smo-delivery" type="number" min="0" step="0.01" placeholder="Costo de envío ($)" value="0" style="max-width:170px">
+      <input id="smo-total" type="number" placeholder="Total ($)" readonly style="max-width:170px"></div>
+      <div class="row"><input id="smo-date" type="date" style="max-width:180px">
+      <select id="smo-status" style="max-width:160px"><option value="nuevo">Pendiente</option><option value="entregado">Entregado</option></select></div>
+      <div class="row"><input id="smo-notes" placeholder="Notas (opcional)" style="flex:1;min-width:220px"></div>
+      <div class="row"><button class="primary" onclick="submitStaffManualOrder()">Registrar pedido</button></div>
+      <div id="smo-msg" class="muted"></div></div>
+      <h3>Pedidos del día</h3>` + (delayedBlocked ? '<div class="warn">Tienes un pedido atrasado: no puedes seleccionar otro hasta entregarlo o cancelarlo con autorización.</div>' : '') +
+      Object.entries(groups).map(([day, list]) => `<div class="day-group"><h3>${esc(day)}</h3>` + list.map((o) => `<div class="card"><b>#${o.id}</b> · ${kindLabel(o.kind)} · ${esc(o.status)}${o.channel ? ` · <span class="chip">Manual · ${esc(o.channel)}</span>` : ''} · ${esc(o.clientName)} · ${esc(o.clientPhone || '')}
       <span class="countdown">${esc(countdownText(o))}</span>
       <div class="muted">${o.items.map((i) => `${fmtQty(i.qty)} ${esc(i.label)}`).join(' · ') || esc(o.description || '')}</div>
       <div class="muted">Entrega: ${fmtDateTime(o.delivery_datetime || o.delivery_date)} · ${esc(o.delivery_address || '')} · Recibe: ${esc(o.recipient_name || '')}</div>
+      ${o.channel && o.registered_by ? `<div class="muted">Registrado por: ${esc(o.registered_by)}</div>` : ''}
       ${o.ramoPhoto ? `<img src="${esc(o.ramoPhoto)}" class="order-photo" alt="Ramo del pedido">` : ''}
       <div class="order-photos" id="photos-staff-${o.id}"></div>
       <div class="muted">Tomado por: ${esc(o.taken_by || 'nadie')}</div>
@@ -818,6 +852,9 @@ async function loadWorkerPanel() {
       <button class="ghost" onclick="workerStatus(${o.id},'listo')">Listo</button>
       <button class="ghost" onclick="workerStatus(${o.id},'entregado')">Entregado</button>
       <button class="ghost" onclick="askAuth(${o.id})">Pedir autorización</button></div></div>`).join('') + '</div>').join('');
+    const calcSmoTotal = () => { const t = document.getElementById('smo-total'); const r = document.getElementById('smo-ramo'); const d = document.getElementById('smo-delivery'); if (t) t.value = ((Number(r && r.value) || 0) + (Number(d && d.value) || 0)).toFixed(2); };
+    const smoRamo = document.getElementById('smo-ramo'); if (smoRamo) smoRamo.oninput = calcSmoTotal;
+    const smoDel = document.getElementById('smo-delivery'); if (smoDel) smoDel.oninput = calcSmoTotal; calcSmoTotal();
     orders.forEach((o) => loadStaffOrderPhotos(o));
     $('#worker-conversations').innerHTML = `<h3>Conversaciones</h3>` + conversations.filter((c) => c.open).map((c) => `<div class="card"><b>${esc(c.client_name)}</b> · ${esc(c.client_phone)} · ${c.attendant_name ? 'Atiende: ' + esc(c.attendant_name) : 'Sin atender'}
       ${c.messages.map((m) => `<div><b>${esc(m.sender_name)}:</b> ${esc(m.body)}</div>`).join('')}

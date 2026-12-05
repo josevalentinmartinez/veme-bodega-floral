@@ -111,6 +111,9 @@ CREATE TABLE IF NOT EXISTS orders (
 -- Canal de origen del pedido (solo pedidos manuales lo llevan).
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS channel TEXT NOT NULL DEFAULT '';
 
+-- Quién registró el pedido manual: 'VeMe (dueño)' o el nombre del personal.
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS registered_by TEXT NOT NULL DEFAULT '';
+
 CREATE TABLE IF NOT EXISTS order_items (
   id SERIAL PRIMARY KEY,
   order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
