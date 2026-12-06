@@ -6,9 +6,19 @@ const express = require('express');
 const { initSchema } = require('./db');
 const app = require('./app');
 
-app.use(express.static(path.join(__dirname, '..', 'public')));
+// La app cambia seguido y el dueño la abre desde el acceso directo en su
+// iPhone: JS/CSS/HTML se sirven con "no-cache" para que el navegador
+// revalide en cada carga y no se quede con una versión vieja en caché
+// (eso explicaba que no apareciera el campo de hora tras un despliegue).
+// Las fotos de la galería sí se pueden cachear normal.
+app.use(express.static(path.join(__dirname, '..', 'public'), {
+  setHeaders(res, filePath) {
+    if (/\.(js|css|html)$/.test(filePath)) res.set('Cache-Control', 'no-cache');
+  },
+}));
 app.get('*', (req, res, next) => {
   if (req.path.startsWith('/api/')) return next();
+  res.set('Cache-Control', 'no-cache');
   res.sendFile(path.join(__dirname, '..', 'public', 'index.html'));
 });
 
