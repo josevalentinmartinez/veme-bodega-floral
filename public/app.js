@@ -48,6 +48,26 @@ const fmtDate = (v) => {
   const d = new Date(v);
   return isNaN(d) ? String(v) : d.toLocaleDateString('es-MX', { day: 'numeric', month: 'short', year: 'numeric' });
 };
+// Solo la hora ("10:00") de una fecha/hora; '' cuando no hay hora.
+const fmtTime = (v) => {
+  if (!v) return '';
+  const d = new Date(v);
+  return isNaN(d) ? '' : d.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', hour12: false });
+};
+// Etiqueta de hora de un pedido para agrupar por hora ("10:00" o "Sin hora").
+const hourLabel = (o) => fmtTime(o.delivery_datetime) || 'Sin hora';
+// Orden para trabajar los pedidos: por fecha y hora de entrega (los que no
+// tienen fecha quedan al final), y a igual hora por fecha de creación.
+const deliverySortKey = (o) => {
+  const v = o.delivery_datetime || o.delivery_date;
+  if (!v) return Infinity;
+  const t = new Date(v).getTime();
+  return isNaN(t) ? Infinity : t;
+};
+const sortByDelivery = (list) => [...list].sort((a, b) => {
+  const d = deliverySortKey(a) - deliverySortKey(b);
+  return d || (new Date(a.created_at) - new Date(b.created_at));
+});
 
 // ---------- tabs ----------
 // Navegación visible: solo Menudeo, Tengo Florería y (con sesión) Mis pedidos.
@@ -483,6 +503,7 @@ async function loadOrderPhotos(o, scope) {
 function notaText(o) {
   const total = (o.noteLines || []).reduce((s, l) => s + l.qty * l.unit_price, 0);
   return `🌸 VeMe Bodega Floral\nPedido #${o.id} · ${o.client?.name || ''}\n` +
+    ((o.delivery_datetime || o.delivery_date) ? `Entrega: ${fmtDateTime(o.delivery_datetime || o.delivery_date)}\n` : '') +
     (o.noteLines || []).map((l) => `${fmtQty(l.qty)} x ${l.label} — $${Number(l.unit_price).toFixed(2)} = $${(l.qty * l.unit_price).toFixed(2)}`).join('\n') +
     `\nTotal a pagar: $${total.toFixed(2)}\nWhatsApp 229 646 3787`;
 }
@@ -573,7 +594,7 @@ async function renderOwnerView(view) {
       const renderList = (list) => list.map((o) => {
         const who = o.channel ? (o.requester_name || o.client?.name || '') : (o.client?.shop_name || o.client?.name || '');
         const chip = o.channel ? ` · <span class="chip">Manual · ${esc(o.channel)}</span>` : '';
-        return `<div class="card"><b>#${o.id}</b> · ${kindLabel(o.kind)} · ${esc(o.status)}${chip} · ${esc(who)} · ${esc(o.client?.phone || '')}
+        return `<div class="card"><b>#${o.id}</b> · ${kindLabel(o.kind)} · ${esc(o.status)}${chip}${fmtTime(o.delivery_datetime) ? ` · <span class="chip">⏰ ${esc(fmtTime(o.delivery_datetime))}</span>` : ''} · ${esc(who)} · ${esc(o.client?.phone || '')}
         <div class="muted">${o.items.map((i) => `${fmtQty(i.qty)} ${esc(i.label)}`).join(' · ') || esc(o.description || '')}</div>
         <div class="muted">Entrega: ${fmtDateTime(o.delivery_datetime || o.delivery_date)} · ${esc(o.delivery_address || '')} · Recibe: ${esc(o.recipient_name || '')}</div>
         ${o.ramoPhoto ? `<img src="${esc(o.ramoPhoto)}" class="order-photo" alt="Ramo del pedido">` : ''}
@@ -585,6 +606,26 @@ async function renderOwnerView(view) {
         <button class="ghost" onclick="editNota(${o.id})">Nota / precios</button></div>
         <div id="nota-edit-${o.id}"></div></div>`;
       }).join('') || '<p class="muted">Sin pedidos.</p>';
+      // Menudeo y arreglos, organizados por día y dentro de cada día por hora
+      // de entrega (la hora se ve como encabezado "⏰ 10:00"; los pedidos sin
+      // hora quedan bajo "Sin hora"). Mayoreo sigue con su lista simple.
+      const renderMenudeo = (list) => {
+        if (!list.length) return '<p class="muted">Sin pedidos.</p>';
+        const days = {};
+        sortByDelivery(list).forEach((o) => { const k = dayLabel(o); (days[k] = days[k] || []).push(o); });
+        return Object.entries(days).map(([day, dayList]) => {
+          const hours = {};
+          dayList.forEach((o) => { const h = hourLabel(o); (hours[h] = hours[h] || []).push(o); });
+          const hourKeys = Object.keys(hours).sort((a, b) => {
+            if (a === 'Sin hora') return 1;
+            if (b === 'Sin hora') return -1;
+            return a.localeCompare(b);
+          });
+          return `<div class="day-group"><h3>${esc(day)}</h3>` +
+            hourKeys.map((h) => `<h4 class="hour-group">⏰ ${esc(h)}</h4>` + renderList(hours[h])).join('') +
+            '</div>';
+        }).join('');
+      };
       box.innerHTML = `<div class="card"><h3>Registrar pedido manual</h3>
         <p class="muted">Para pedidos que llegan fuera de la página (Messenger, WhatsApp, tienda). Quedan guardados como un pedido más: aparecen aquí en Pedidos, en la Lista de compra y en Repartición, y en Historial cuando se marcan entregados.</p>
         <div class="row"><input id="mo-client" placeholder="Cliente (ej. Lorena Elías)" style="max-width:220px">
@@ -594,17 +635,19 @@ async function renderOwnerView(view) {
         <input id="mo-delivery" type="number" min="0" step="0.01" placeholder="Costo de envío ($)" value="0" style="max-width:170px">
         <input id="mo-total" type="number" placeholder="Total ($)" readonly style="max-width:170px"></div>
         <div class="row"><input id="mo-date" type="date" style="max-width:180px">
+        <input id="mo-time" type="time" placeholder="Hora de entrega" style="max-width:140px" title="Hora de entrega (opcional)">
         <select id="mo-status" style="max-width:160px"><option value="nuevo">Pendiente</option><option value="entregado">Entregado</option></select></div>
         <div class="row"><input id="mo-notes" placeholder="Notas (opcional)" style="flex:1;min-width:220px"></div>
         <div class="row"><button class="primary" onclick="submitManualOrder()">Registrar pedido</button></div>
         <div id="mo-msg" class="muted"></div></div>
-        <h3>Mayoreo · Tengo Florería</h3>${renderList(may)}<h3>Menudeo y arreglos</h3>${renderList(men)}`;
+        <h3>Mayoreo · Tengo Florería</h3>${renderList(may)}<h3>Menudeo y arreglos</h3>${renderMenudeo(men)}`;
       const calcMoTotal = () => { const t = document.getElementById('mo-total'); if (t) t.value = ((Number($('#mo-ramo').value) || 0) + (Number($('#mo-delivery').value) || 0)).toFixed(2); };
       $('#mo-ramo').oninput = calcMoTotal; $('#mo-delivery').oninput = calcMoTotal; calcMoTotal();
       orders.forEach((o) => loadOwnerOrderPhotos(o));
     } else if (view === 'historial') {
       const { orders } = await apiOwner('/api/orders/delivered');
-      box.innerHTML = `<h3>Historial — entregados</h3>` + (orders.map((o) => `<div class="card"><b>#${o.id}</b> · ${kindLabel(o.kind)} · entregado ${fmtDateTime(o.delivered_at)} por ${esc(o.delivered_by || '')} · ${esc(o.client?.shop_name || o.client?.name || '')}${o.channel && o.registered_by ? ` · Registrado por: ${esc(o.registered_by)}` : ''}</div>`).join('') || '<p class="muted">Sin entregas aún.</p>');
+      box.innerHTML = `<h3>Historial — entregados</h3>` + (orders.map((o) => `<div class="card"><b>#${o.id}</b> · ${kindLabel(o.kind)} · entregado ${fmtDateTime(o.delivered_at)} por ${esc(o.delivered_by || '')} · ${esc(o.client?.shop_name || o.client?.name || '')}${o.channel && o.registered_by ? ` · Registrado por: ${esc(o.registered_by)}` : ''}${fmtTime(o.delivery_datetime) ? ` · <span class="chip">⏰ ${esc(fmtTime(o.delivery_datetime))}</span>` : ''}
+        <div class="muted">Entrega: ${fmtDateTime(o.delivery_datetime || o.delivery_date)}</div></div>`).join('') || '<p class="muted">Sin entregas aún.</p>');
     } else if (view === 'solicitudes') {
       const { requests } = await apiOwner('/api/authorization-requests');
       box.innerHTML = `<h3>Solicitudes</h3>` + (requests.map((r) => `<div class="card"><b>#${r.id}</b> · ${esc(r.type)} · pedido #${r.order_id} · ${esc(r.worker_name)} · ${esc(r.status)}
@@ -686,13 +729,19 @@ window.setStatus = async (id) => {
 window.submitManualOrder = async () => {
   const msg = document.getElementById('mo-msg');
   try {
+    const moDate = $('#mo-date').value || null;
+    const moTime = $('#mo-time').value || null;
     const body = {
       clientName: $('#mo-client').value.trim(),
       channel: $('#mo-channel').value,
       product: $('#mo-product').value.trim(),
       ramoAmount: Number($('#mo-ramo').value) || 0,
       deliveryAmount: Number($('#mo-delivery').value) || 0,
-      deliveryDate: $('#mo-date').value || null,
+      deliveryDate: moDate,
+      deliveryTime: moTime,
+      // La hora solo se guarda si también hay fecha (mismo formato que el
+      // formulario de ramos del cliente: "YYYY-MM-DDTHH:MM").
+      deliveryDatetime: (moDate && moTime) ? `${moDate}T${moTime}` : null,
       status: $('#mo-status').value,
       notes: $('#mo-notes').value.trim(),
     };
@@ -705,13 +754,19 @@ window.submitManualOrder = async () => {
 window.submitStaffManualOrder = async () => {
   const msg = document.getElementById('smo-msg');
   try {
+    const smoDate = $('#smo-date').value || null;
+    const smoTime = $('#smo-time').value || null;
     const body = {
       clientName: $('#smo-client').value.trim(),
       channel: $('#smo-channel').value,
       product: $('#smo-product').value.trim(),
       ramoAmount: Number($('#smo-ramo').value) || 0,
       deliveryAmount: Number($('#smo-delivery').value) || 0,
-      deliveryDate: $('#smo-date').value || null,
+      deliveryDate: smoDate,
+      deliveryTime: smoTime,
+      // La hora solo se guarda si también hay fecha (mismo formato que el
+      // formulario de ramos del cliente: "YYYY-MM-DDTHH:MM").
+      deliveryDatetime: (smoDate && smoTime) ? `${smoDate}T${smoTime}` : null,
       status: $('#smo-status').value,
       notes: $('#smo-notes').value.trim(),
     };
@@ -823,7 +878,9 @@ async function loadWorkerPanel() {
     const me = await apiStaff('/api/workers/session').catch(() => ({}));
     $('#worker-chip').innerHTML = me.worker ? `<span class="auth-chip">👤 <b>${esc(me.worker.name)}</b> · @${esc(me.worker.username)}</span>` : '';
     const groups = {};
-    orders.forEach((o) => { const k = dayLabel(o); (groups[k] = groups[k] || []).push(o); });
+    // Ya vienen ordenados por hora de entrega desde el servidor; se reordenan
+    // aquí para que el agrupado por día y hora sea seguro.
+    sortByDelivery(orders).forEach((o) => { const k = dayLabel(o); (groups[k] = groups[k] || []).push(o); });
     $('#worker-schedule').innerHTML = `<div class="card"><h3>Registrar pedido manual</h3>
       <p class="muted">Para pedidos que llegan fuera de la página (Messenger, WhatsApp, tienda). Quedan guardados como un pedido más: aparecen en tus pedidos activos, en la Lista de compra y en Repartición, y en Historial cuando se marcan entregados. El dueño ve que lo registraste tú.</p>
       <div class="row"><input id="smo-client" placeholder="Cliente (ej. Lorena Elías)" style="max-width:220px">
@@ -833,12 +890,23 @@ async function loadWorkerPanel() {
       <input id="smo-delivery" type="number" min="0" step="0.01" placeholder="Costo de envío ($)" value="0" style="max-width:170px">
       <input id="smo-total" type="number" placeholder="Total ($)" readonly style="max-width:170px"></div>
       <div class="row"><input id="smo-date" type="date" style="max-width:180px">
+      <input id="smo-time" type="time" placeholder="Hora de entrega" style="max-width:140px" title="Hora de entrega (opcional)">
       <select id="smo-status" style="max-width:160px"><option value="nuevo">Pendiente</option><option value="entregado">Entregado</option></select></div>
       <div class="row"><input id="smo-notes" placeholder="Notas (opcional)" style="flex:1;min-width:220px"></div>
       <div class="row"><button class="primary" onclick="submitStaffManualOrder()">Registrar pedido</button></div>
       <div id="smo-msg" class="muted"></div></div>
       <h3>Pedidos del día</h3>` + (delayedBlocked ? '<div class="warn">Tienes un pedido atrasado: no puedes seleccionar otro hasta entregarlo o cancelarlo con autorización.</div>' : '') +
-      Object.entries(groups).map(([day, list]) => `<div class="day-group"><h3>${esc(day)}</h3>` + list.map((o) => `<div class="card"><b>#${o.id}</b> · ${kindLabel(o.kind)} · ${esc(o.status)}${o.channel ? ` · <span class="chip">Manual · ${esc(o.channel)}</span>` : ''} · ${esc(o.clientName)} · ${esc(o.clientPhone || '')}
+      Object.entries(groups).map(([day, list]) => {
+        // Dentro de cada día, los pedidos se agrupan por hora de entrega
+        // (encabezado "⏰ 10:00"); los pedidos sin hora quedan bajo "Sin hora".
+        const hours = {};
+        list.forEach((o) => { const h = hourLabel(o); (hours[h] = hours[h] || []).push(o); });
+        const hourKeys = Object.keys(hours).sort((a, b) => {
+          if (a === 'Sin hora') return 1;
+          if (b === 'Sin hora') return -1;
+          return a.localeCompare(b);
+        });
+        return `<div class="day-group"><h3>${esc(day)}</h3>` + hourKeys.map((h) => `<h4 class="hour-group">⏰ ${esc(h)}</h4>` + hours[h].map((o) => `<div class="card"><b>#${o.id}</b> · ${kindLabel(o.kind)} · ${esc(o.status)}${o.channel ? ` · <span class="chip">Manual · ${esc(o.channel)}</span>` : ''}${fmtTime(o.delivery_datetime) ? ` · <span class="chip">⏰ ${esc(fmtTime(o.delivery_datetime))}</span>` : ''} · ${esc(o.clientName)} · ${esc(o.clientPhone || '')}
       <span class="countdown">${esc(countdownText(o))}</span>
       <div class="muted">${o.items.map((i) => `${fmtQty(i.qty)} ${esc(i.label)}`).join(' · ') || esc(o.description || '')}</div>
       <div class="muted">Entrega: ${fmtDateTime(o.delivery_datetime || o.delivery_date)} · ${esc(o.delivery_address || '')} · Recibe: ${esc(o.recipient_name || '')}</div>
@@ -851,7 +919,8 @@ async function loadWorkerPanel() {
       <button class="ghost" onclick="workerStatus(${o.id},'en_preparacion')">En preparación</button>
       <button class="ghost" onclick="workerStatus(${o.id},'listo')">Listo</button>
       <button class="ghost" onclick="workerStatus(${o.id},'entregado')">Entregado</button>
-      <button class="ghost" onclick="askAuth(${o.id})">Pedir autorización</button></div></div>`).join('') + '</div>').join('');
+      <button class="ghost" onclick="askAuth(${o.id})">Pedir autorización</button></div></div>`).join('')).join('') + '</div>';
+      }).join('');
     const calcSmoTotal = () => { const t = document.getElementById('smo-total'); const r = document.getElementById('smo-ramo'); const d = document.getElementById('smo-delivery'); if (t) t.value = ((Number(r && r.value) || 0) + (Number(d && d.value) || 0)).toFixed(2); };
     const smoRamo = document.getElementById('smo-ramo'); if (smoRamo) smoRamo.oninput = calcSmoTotal;
     const smoDel = document.getElementById('smo-delivery'); if (smoDel) smoDel.oninput = calcSmoTotal; calcSmoTotal();
