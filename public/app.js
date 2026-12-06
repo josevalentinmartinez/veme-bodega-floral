@@ -38,15 +38,35 @@ const money = (n) => (n == null ? 'Por confirmar' : '$' + Number(n).toFixed(2));
 const fmtQty = (v) => { const n = Number(v); if (!Number.isFinite(n)) return String(v ?? ''); return Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100); };
 const KIND_LABEL = { mayoreo: 'Mayoreo', menudeo: 'Menudeo', arreglo: 'Arreglo' };
 const kindLabel = (k) => KIND_LABEL[k] || k;
+// Una fecha DATE ('YYYY-MM-DD') es un día de calendario, no un instante:
+// se interpreta al mediodía local para que la zona horaria nunca la mueva
+// de día (antes, '2026-12-10' llegaba como medianoche UTC y en Querétaro se
+// mostraba como 9 dic a las 6 pm).
+const DATE_ONLY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const parseDateValue = (v) => {
+  if (typeof v === 'string') { const m = v.match(DATE_ONLY_RE); if (m) return new Date(+m[1], +m[2] - 1, +m[3], 12); }
+  return new Date(v);
+};
 const fmtDateTime = (v) => {
   if (!v) return 'por definir';
+  // Fecha de calendario (sin hora): solo el día, sin hora inventada.
+  if (typeof v === 'string' && DATE_ONLY_RE.test(v)) {
+    const d = parseDateValue(v);
+    return isNaN(d) ? String(v) : d.toLocaleDateString('es-MX', { day: 'numeric', month: 'short', year: 'numeric' });
+  }
   const d = new Date(v);
   return isNaN(d) ? String(v) : d.toLocaleString('es-MX', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 };
 const fmtDate = (v) => {
   if (!v) return 'por definir';
-  const d = new Date(v);
+  const d = parseDateValue(v);
   return isNaN(d) ? String(v) : d.toLocaleDateString('es-MX', { day: 'numeric', month: 'short', year: 'numeric' });
+};
+// "jueves, 10 de diciembre de 2026" — para el aviso de entrega de mayoreo.
+const fmtDateLong = (v) => {
+  if (!v) return 'por definir';
+  const d = parseDateValue(v);
+  return isNaN(d) ? String(v) : d.toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 };
 // Solo la hora ("10:00") de una fecha/hora; '' cuando no hay hora.
 const fmtTime = (v) => {
@@ -61,7 +81,7 @@ const hourLabel = (o) => fmtTime(o.delivery_datetime) || 'Sin hora';
 const deliverySortKey = (o) => {
   const v = o.delivery_datetime || o.delivery_date;
   if (!v) return Infinity;
-  const t = new Date(v).getTime();
+  const t = parseDateValue(v).getTime();
   return isNaN(t) ? Infinity : t;
 };
 const sortByDelivery = (list) => [...(list || [])].filter((o) => o && typeof o === 'object').sort((a, b) => {
@@ -426,6 +446,7 @@ function renderFloreriaGate() {
     for (let i = 0; i < 4; i++) addMayoreoRow();
   }
   updateMayoreoCount();
+  loadMayoreoRule();
 }
 function addMayoreoRow() {
   const div = document.createElement('div');
@@ -444,15 +465,67 @@ function updateMayoreoCount() {
   const n = [...document.querySelectorAll('.mayoreo-row .m-name')].filter((i) => i.value.trim()).length;
   btn.textContent = n ? `Enviar mi lista (${n} flor${n === 1 ? '' : 'es'})` : 'Enviar mi lista';
 }
+// ---------- reglas de mayoreo por día de semana ----------
+// Miércoles: no se reciben pedidos de mayoreo (estamos surtiendo).
+// Lunes/martes: el pedido se entrega el próximo jueves.
+// Jueves a domingo: el cliente elige para qué día necesita su flor.
+// La regla vigente la decide el servidor (GET /api/mayoreo-info, hora de la
+// Ciudad de México) para que no dependa de la zona horaria del navegador;
+// el servidor vuelve a aplicarla al crear el pedido, así que tampoco se
+// puede saltar desde el cliente.
+let mayoreoRule = null; // { today, weekday, weekdayName, isWednesday, isMonTue, thursdayDate }
+async function loadMayoreoRule() {
+  try { mayoreoRule = await api('/api/mayoreo-info', { noAuth: true }); } catch { mayoreoRule = null; }
+  applyMayoreoRule();
+}
+function applyMayoreoRule() {
+  const box = $('#mayoreo-rule');
+  if (!box) return;
+  const show = (s) => { const el = document.querySelector(s); if (el) el.style.display = ''; };
+  const hide = (s) => { const el = document.querySelector(s); if (el) el.style.display = 'none'; };
+  if (!mayoreoRule) { box.innerHTML = ''; return; }
+  if (mayoreoRule.isWednesday) {
+    box.innerHTML = `<div class="amber"><b>Estamos surtiendo. Hoy no es posible realizar pedido</b><br><span class="muted">Puedes volver a pedir mañana, jueves. ¡Gracias por tu comprensión!</span></div>`;
+    ['#mayoreo-rows', '#btn-add-row', '#mayoreo-date', '#mayoreo-date-label', '#mayoreo-notes', '#btn-send-mayoreo'].forEach(hide);
+    return;
+  }
+  ['#mayoreo-rows', '#btn-add-row', '#mayoreo-date', '#mayoreo-date-label', '#mayoreo-notes', '#btn-send-mayoreo'].forEach(show);
+  const dateInput = $('#mayoreo-date');
+  if (mayoreoRule.isMonTue) {
+    // Lunes/martes: la entrega es el próximo jueves; la fecha se prellena
+    // con ese jueves (si la clienta ya eligió otra fecha, se respeta la suya).
+    if (dateInput && !dateInput.value) dateInput.value = mayoreoRule.thursdayDate;
+    box.innerHTML = `<div class="amber"><b>Tu pedido se entrega el próximo jueves</b> (${esc(fmtDateLong(mayoreoRule.thursdayDate))}).<br><span class="muted">Si necesitas tu flor otro día, elige la fecha abajo.</span></div>`;
+  } else {
+    // Jueves a domingo: preguntar para qué día necesitan su flor.
+    box.innerHTML = `<div class="amber"><b>¿Para qué día necesitas tu flor?</b> Elige la fecha abajo.<br><span class="muted">Para cualquier aclaración, llámanos al <a href="tel:+522296463787">229 646 3787</a>.</span></div>`;
+  }
+}
 $('#btn-add-row').onclick = addMayoreoRow;
 $('#btn-send-mayoreo').onclick = async () => {
   try {
+    // Miércoles: no se reciben pedidos de mayoreo (el servidor también lo
+    // rechaza, esto solo evita el intento).
+    if (mayoreoRule && mayoreoRule.isWednesday) throw new Error('Estamos surtiendo. Hoy no es posible realizar pedido');
     const manualItems = [...document.querySelectorAll('.mayoreo-row')].map((r) => ({
       name: r.querySelector('.m-name').value.trim(), qty: Number(r.querySelector('.m-qty').value) || 1,
       unitLabel: r.querySelector('.m-unit').value })).filter((i) => i.name);
     if (!manualItems.length) throw new Error('Agrega al menos una flor');
-    const r = await api('/api/orders', { body: { kind: 'mayoreo', manualItems, deliveryDate: $('#mayoreo-date').value || undefined, notes: $('#mayoreo-notes').value } });
-    $('#mayoreo-result').innerHTML = `<p><b>¡Lista enviada!</b> Pedido mayoreo #${r.order.id}. Precios por confirmar.</p>`;
+    const dateVal = $('#mayoreo-date').value || undefined;
+    // Jueves a domingo: hay que preguntar para qué día necesitan su flor.
+    if (mayoreoRule && !mayoreoRule.isWednesday && !mayoreoRule.isMonTue && !dateVal) {
+      throw new Error('¿Para qué día necesitas tu flor? Elige la fecha para enviar tu lista. Para cualquier aclaración, llámanos al 229 646 3787.');
+    }
+    const r = await api('/api/orders', { body: { kind: 'mayoreo', manualItems, deliveryDate: dateVal, notes: $('#mayoreo-notes').value } });
+    const info = r.mayoreoInfo || mayoreoRule;
+    let msg = `<p><b>¡Lista enviada!</b> Pedido mayoreo #${r.order.id}. Precios por confirmar.</p>`;
+    if (info && info.isMonTue) {
+      // Lunes/martes: el pedido se entrega el próximo jueves.
+      msg += `<p><b>Tu pedido se entrega el próximo jueves</b> (${esc(fmtDateLong(info.thursdayDate))}).</p>`;
+    } else if (dateVal) {
+      msg += `<p>Te lo entregamos el ${esc(fmtDateLong(dateVal))}. Para cualquier aclaración, llámanos al 229 646 3787.</p>`;
+    }
+    $('#mayoreo-result').innerHTML = msg;
   } catch (e) { $('#mayoreo-result').textContent = e.message; }
 };
 
@@ -882,7 +955,7 @@ function countdownText(o) {
 }
 function dayLabel(o) {
   if (!o.delivery_datetime && !o.delivery_date) return 'Sin fecha acordada';
-  const d = new Date(o.delivery_datetime || o.delivery_date);
+  const d = parseDateValue(o.delivery_datetime || o.delivery_date);
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const tomorrow = new Date(today); tomorrow.setDate(today.getDate() + 1);
   const dd = new Date(d); dd.setHours(0, 0, 0, 0);

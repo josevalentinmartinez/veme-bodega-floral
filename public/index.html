@@ -215,10 +215,12 @@
     <div class="card" id="floreria-gate"></div>
     <div class="card" id="floreria-form" style="display:none">
       <h2>Tu lista</h2>
+      <div id="mayoreo-rule"></div>
       <p class="muted">Escribe cada flor, cantidad y unidad. Revisa que tu pedido esté completo; para cualquier duda llama al 2296463787.</p>
       <datalist id="flower-suggestions"></datalist>
       <div id="mayoreo-rows"></div>
       <div class="row"><button class="ghost" id="btn-add-row">+ Agregar otra flor</button>
+        <label for="mayoreo-date" id="mayoreo-date-label">¿Para qué día necesitas tu flor?</label>
         <input id="mayoreo-date" type="date" style="max-width:200px" placeholder="Fecha en que lo necesitas"></div>
       <textarea id="mayoreo-notes" rows="2" placeholder="Notas para la bodega (opcional)"></textarea>
       <button class="primary" id="btn-send-mayoreo" style="width:100%">Enviar mi lista</button>
