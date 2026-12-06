@@ -646,8 +646,10 @@ async function renderOwnerView(view) {
       orders.forEach((o) => loadOwnerOrderPhotos(o));
     } else if (view === 'historial') {
       const { orders } = await apiOwner('/api/orders/delivered');
-      box.innerHTML = `<h3>Historial — entregados</h3>` + (orders.map((o) => `<div class="card"><b>#${o.id}</b> · ${kindLabel(o.kind)} · entregado ${fmtDateTime(o.delivered_at)} por ${esc(o.delivered_by || '')} · ${esc(o.client?.shop_name || o.client?.name || '')}${o.channel && o.registered_by ? ` · Registrado por: ${esc(o.registered_by)}` : ''}${fmtTime(o.delivery_datetime) ? ` · <span class="chip">⏰ ${esc(fmtTime(o.delivery_datetime))}</span>` : ''}
-        <div class="muted">Entrega: ${fmtDateTime(o.delivery_datetime || o.delivery_date)}</div></div>`).join('') || '<p class="muted">Sin entregas aún.</p>');
+      box.innerHTML = `<h3>Historial — entregados</h3><p class="muted">Si un pedido se marcó entregado por error, cambia su estatus aquí y vuelve a Pedidos.</p>` + (orders.map((o) => `<div class="card"><b>#${o.id}</b> · ${kindLabel(o.kind)} · entregado ${fmtDateTime(o.delivered_at)} por ${esc(o.delivered_by || '')} · ${esc(o.client?.shop_name || o.client?.name || '')}${o.channel && o.registered_by ? ` · Registrado por: ${esc(o.registered_by)}` : ''}${fmtTime(o.delivery_datetime) ? ` · <span class="chip">⏰ ${esc(fmtTime(o.delivery_datetime))}</span>` : ''}
+        <div class="muted">Entrega: ${fmtDateTime(o.delivery_datetime || o.delivery_date)}</div>
+        <div class="row"><select id="st-${o.id}">${['nuevo', 'confirmado', 'en_preparacion', 'listo', 'entregado', 'cancelado'].map((s) => `<option ${s === o.status ? 'selected' : ''}>${s}</option>`).join('')}</select>
+        <button class="ghost" onclick="setStatus(${o.id},'historial')">Cambiar estatus</button></div></div>`).join('') || '<p class="muted">Sin entregas aún.</p>');
     } else if (view === 'solicitudes') {
       const { requests } = await apiOwner('/api/authorization-requests');
       box.innerHTML = `<h3>Solicitudes</h3>` + (requests.map((r) => `<div class="card"><b>#${r.id}</b> · ${esc(r.type)} · pedido #${r.order_id} · ${esc(r.worker_name)} · ${esc(r.status)}
@@ -722,9 +724,15 @@ window.ownerCloseConv = async (id) => {
   await apiOwner(`/api/conversations/${id}/close`, { method: 'POST' });
   renderOwnerView('conversaciones');
 };
-window.setStatus = async (id) => {
-  await apiOwner(`/api/orders/${id}/status`, { method: 'PATCH', body: { status: document.getElementById('st-' + id).value } });
-  renderOwnerView('pedidos');
+window.setStatus = async (id, view) => {
+  // Antes fallaba en silencio: si el cambio no se guardaba (sesión vencida,
+  // red, error del servidor) el botón parecía no hacer nada. Ahora avisa.
+  try {
+    const sel = document.getElementById('st-' + id);
+    if (!sel) { alert('No se encontró el selector de estatus de este pedido.'); return; }
+    await apiOwner(`/api/orders/${id}/status`, { method: 'PATCH', body: { status: sel.value } });
+    renderOwnerView(view || 'pedidos');
+  } catch (e) { alert(e.message); }
 };
 window.submitManualOrder = async () => {
   const msg = document.getElementById('mo-msg');
