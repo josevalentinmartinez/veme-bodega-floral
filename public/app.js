@@ -64,7 +64,7 @@ const deliverySortKey = (o) => {
   const t = new Date(v).getTime();
   return isNaN(t) ? Infinity : t;
 };
-const sortByDelivery = (list) => [...list].sort((a, b) => {
+const sortByDelivery = (list) => [...(list || [])].filter((o) => o && typeof o === 'object').sort((a, b) => {
   const d = deliverySortKey(a) - deliverySortKey(b);
   return d || (new Date(a.created_at) - new Date(b.created_at));
 });
@@ -588,10 +588,16 @@ async function renderOwnerView(view) {
   box.innerHTML = '<p class="muted">Cargando…</p>';
   try {
     if (view === 'pedidos') {
-      const { orders } = await apiOwner('/api/orders');
+      // Defensa: si la API devolviera un pedido nulo o roto, se descarta aquí
+      // para que no rompa el filtrado ni el agrupado de abajo.
+      const { orders: rawOrders } = await apiOwner('/api/orders');
+      const orders = (rawOrders || []).filter((o) => o && typeof o === 'object');
       const may = orders.filter((o) => o.kind === 'mayoreo');
       const men = orders.filter((o) => o.kind !== 'mayoreo');
-      const renderList = (list) => list.map((o) => {
+      // Una tarjeta por pedido, con red de seguridad: si UN pedido trae datos
+      // raros y su tarjeta falla, se muestra una tarjeta de error en su lugar
+      // y el resto del panel (incluido el formulario manual) sigue apareciendo.
+      const renderCard = (o) => { try {
         const who = o.channel ? (o.requester_name || o.client?.name || '') : (o.client?.shop_name || o.client?.name || '');
         const chip = o.channel ? ` · <span class="chip">Manual · ${esc(o.channel)}</span>` : '';
         return `<div class="card"><b>#${o.id}</b> · ${kindLabel(o.kind)} · ${esc(o.status)}${chip}${fmtTime(o.delivery_datetime) ? ` · <span class="chip">⏰ ${esc(fmtTime(o.delivery_datetime))}</span>` : ''} · ${esc(who)} · ${esc(o.client?.phone || '')}
@@ -605,7 +611,8 @@ async function renderOwnerView(view) {
         <button class="ghost" onclick="setStatus(${o.id})">Cambiar estatus</button>
         <button class="ghost" onclick="editNota(${o.id})">Nota / precios</button></div>
         <div id="nota-edit-${o.id}"></div></div>`;
-      }).join('') || '<p class="muted">Sin pedidos.</p>';
+      } catch (e) { console.error('No se pudo mostrar el pedido #' + (o && o.id), e); return `<div class="card"><b>#${o && o.id}</b> · No se pudo mostrar este pedido.</div>`; } };
+      const renderList = (list) => list.map(renderCard).join('') || '<p class="muted">Sin pedidos.</p>';
       // Menudeo y arreglos, organizados por día y dentro de cada día por hora
       // de entrega (la hora se ve como encabezado "⏰ 10:00"; los pedidos sin
       // hora quedan bajo "Sin hora"). Mayoreo sigue con su lista simple.
@@ -613,7 +620,7 @@ async function renderOwnerView(view) {
         if (!list.length) return '<p class="muted">Sin pedidos.</p>';
         const days = {};
         sortByDelivery(list).forEach((o) => { const k = dayLabel(o); (days[k] = days[k] || []).push(o); });
-        return Object.entries(days).map(([day, dayList]) => {
+        return Object.entries(days).map(([day, dayList]) => { try {
           const hours = {};
           dayList.forEach((o) => { const h = hourLabel(o); (hours[h] = hours[h] || []).push(o); });
           const hourKeys = Object.keys(hours).sort((a, b) => {
@@ -624,8 +631,14 @@ async function renderOwnerView(view) {
           return `<div class="day-group"><h3>${esc(day)}</h3>` +
             hourKeys.map((h) => `<h4 class="hour-group">⏰ ${esc(h)}</h4>` + renderList(hours[h])).join('') +
             '</div>';
-        }).join('');
+        } catch (e) { console.error('No se pudieron agrupar los pedidos de ' + day, e); return `<div class="day-group"><h3>${esc(day)}</h3>` + renderList(dayList) + '</div>'; } }).join('');
       };
+      // Las listas se arman antes de pintar: si algo fallara al agrupar, el
+      // formulario manual se muestra de todos modos (nunca se queda la
+      // pantalla en "Cargando…" por un pedido con datos raros).
+      let mayHtml = '<p class="muted">Sin pedidos.</p>';
+      let menHtml = '<p class="muted">Sin pedidos.</p>';
+      try { mayHtml = renderList(may); menHtml = renderMenudeo(men); } catch (e) { console.error('No se pudieron mostrar los pedidos', e); }
       box.innerHTML = `<div class="card"><h3>Registrar pedido manual</h3>
         <p class="muted">Para pedidos que llegan fuera de la página (Messenger, WhatsApp, tienda). Quedan guardados como un pedido más: aparecen aquí en Pedidos, en la Lista de compra y en Repartición, y en Historial cuando se marcan entregados.</p>
         <div class="row"><input id="mo-client" placeholder="Cliente (ej. Lorena Elías)" style="max-width:220px">
@@ -640,16 +653,24 @@ async function renderOwnerView(view) {
         <div class="row"><input id="mo-notes" placeholder="Notas (opcional)" style="flex:1;min-width:220px"></div>
         <div class="row"><button class="primary" onclick="submitManualOrder()">Registrar pedido</button></div>
         <div id="mo-msg" class="muted"></div></div>
-        <h3>Mayoreo · Tengo Florería</h3>${renderList(may)}<h3>Menudeo y arreglos</h3>${renderMenudeo(men)}`;
+        <h3>Mayoreo · Tengo Florería</h3>${mayHtml}<h3>Menudeo y arreglos</h3>${menHtml}`;
       const calcMoTotal = () => { const t = document.getElementById('mo-total'); if (t) t.value = ((Number($('#mo-ramo').value) || 0) + (Number($('#mo-delivery').value) || 0)).toFixed(2); };
       $('#mo-ramo').oninput = calcMoTotal; $('#mo-delivery').oninput = calcMoTotal; calcMoTotal();
       orders.forEach((o) => loadOwnerOrderPhotos(o));
     } else if (view === 'historial') {
-      const { orders } = await apiOwner('/api/orders/delivered');
-      box.innerHTML = `<h3>Historial — entregados</h3><p class="muted">Si un pedido se marcó entregado por error, cambia su estatus aquí y vuelve a Pedidos.</p>` + (orders.map((o) => `<div class="card"><b>#${o.id}</b> · ${kindLabel(o.kind)} · entregado ${fmtDateTime(o.delivered_at)} por ${esc(o.delivered_by || '')} · ${esc(o.client?.shop_name || o.client?.name || '')}${o.channel && o.registered_by ? ` · Registrado por: ${esc(o.registered_by)}` : ''}${fmtTime(o.delivery_datetime) ? ` · <span class="chip">⏰ ${esc(fmtTime(o.delivery_datetime))}</span>` : ''}
+      const { orders: rawDelivered } = await apiOwner('/api/orders/delivered');
+      const orders = (rawDelivered || []).filter((o) => o && typeof o === 'object');
+      box.innerHTML = `<h3>Historial — entregados y cancelados</h3><p class="muted">Si un pedido se marcó entregado o cancelado por error, cambia su estatus aquí y vuelve a Pedidos.</p>` + (orders.map((o) => {
+        // Entregados muestran quién/cuándo los entregó; cancelados y
+        // devueltos solo su estatus (no tienen datos de entrega).
+        const stateText = o.status === 'entregado'
+          ? `entregado ${fmtDateTime(o.delivered_at)} por ${esc(o.delivered_by || '')}`
+          : esc(o.status);
+        return `<div class="card"><b>#${o.id}</b> · ${kindLabel(o.kind)} · ${stateText} · ${esc(o.client?.shop_name || o.client?.name || '')}${o.channel && o.registered_by ? ` · Registrado por: ${esc(o.registered_by)}` : ''}${fmtTime(o.delivery_datetime) ? ` · <span class="chip">⏰ ${esc(fmtTime(o.delivery_datetime))}</span>` : ''}
         <div class="muted">Entrega: ${fmtDateTime(o.delivery_datetime || o.delivery_date)}</div>
         <div class="row"><select id="st-${o.id}">${['nuevo', 'confirmado', 'en_preparacion', 'listo', 'entregado', 'cancelado'].map((s) => `<option ${s === o.status ? 'selected' : ''}>${s}</option>`).join('')}</select>
-        <button class="ghost" onclick="setStatus(${o.id},'historial')">Cambiar estatus</button></div></div>`).join('') || '<p class="muted">Sin entregas aún.</p>');
+        <button class="ghost" onclick="setStatus(${o.id},'historial')">Cambiar estatus</button></div></div>`;
+      }).join('') || '<p class="muted">Sin entregas aún.</p>');
     } else if (view === 'solicitudes') {
       const { requests } = await apiOwner('/api/authorization-requests');
       box.innerHTML = `<h3>Solicitudes</h3>` + (requests.map((r) => `<div class="card"><b>#${r.id}</b> · ${esc(r.type)} · pedido #${r.order_id} · ${esc(r.worker_name)} · ${esc(r.status)}
@@ -873,7 +894,8 @@ async function loadWorkerPanel() {
   try {
     const { notifications } = await apiStaff('/api/notifications/worker');
     $('#worker-alerts').innerHTML = notifications.filter((n) => !n.read).map((n) => `<div class="warn"><b>${esc(n.title)}</b><br>${esc(n.body)}</div>`).join('');
-    const { orders, delayedBlocked } = await apiStaff('/api/workers/schedule');
+    const { orders: rawSchedule, delayedBlocked } = await apiStaff('/api/workers/schedule');
+    const orders = (rawSchedule || []).filter((o) => o && typeof o === 'object');
     const { conversations } = await apiStaff('/api/conversations/staff');
     const unattended = conversations.filter((c) => c.open && !c.attendant_name).length;
     const dueSoon = orders.filter((o) => o.delivery_datetime && new Date(o.delivery_datetime) - Date.now() <= 60 * 60 * 1000 && new Date(o.delivery_datetime) > Date.now()).length;
