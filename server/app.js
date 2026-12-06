@@ -14,6 +14,55 @@ const asyncH = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).c
 const isFloreria = (c) => (c.shop_name || '').trim() !== '';
 const ORDER_STATUSES = ['nuevo', 'confirmado', 'en_preparacion', 'listo', 'entregado', 'cancelado', 'devuelto'];
 
+// ---------- reglas de mayoreo por día de semana ----------
+// Toda la lógica de día de semana se calcula en America/Mexico_City (hora de
+// la bodega), no en la zona del servidor (UTC en Render) ni en la del
+// navegador del cliente: un miércoles a las 00:30 en Querétaro son las 06:30
+// UTC del mismo miércoles, y un martes a las 20:00 en Querétaro son las 02:00
+// UTC del miércoles — en ambos casos manda la hora de Querétaro.
+const MX_TZ = 'America/Mexico_City';
+const MX_WEEKDAYS_ES = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+// Fecha (año/mes/día) de un instante, en la Ciudad de México.
+function mxDateParts(d = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: MX_TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(d);
+  const get = (t) => parts.find((p) => p.type === t).value;
+  return { y: +get('year'), m: +get('month'), d: +get('day') };
+}
+// Día de semana en la Ciudad de México: 0 = domingo … 6 = sábado.
+function mxWeekday(d = new Date()) {
+  const { y, m, d: day } = mxDateParts(d);
+  return new Date(Date.UTC(y, m - 1, day)).getUTCDay();
+}
+// 'YYYY-MM-DD' de un instante, en la Ciudad de México.
+function mxDateStr(d = new Date()) {
+  const { y, m, d: day } = mxDateParts(d);
+  return `${y}-${String(m).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+// Suma días de calendario a una fecha 'YYYY-MM-DD'.
+function addDaysStr(dateStr, n) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
+}
+// Próximo jueves después de una fecha 'YYYY-MM-DD' (si la fecha fuera jueves,
+// el de la próxima semana; para lunes/martes es el jueves de esa misma semana).
+function nextThursdayStr(dateStr) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  const delta = ((4 - dow) + 7) % 7 || 7;
+  return addDaysStr(dateStr, delta);
+}
+// Regla de mayoreo vigente para un instante dado (hora de la Ciudad de México).
+// Miércoles: no se reciben pedidos. Lunes/martes: entrega el próximo jueves.
+// Jueves a domingo: el cliente elige para qué día necesita su flor.
+function mayoreoInfoFor(d = new Date()) {
+  const today = mxDateStr(d);
+  const weekday = mxWeekday(d);
+  const isWednesday = weekday === 3;
+  const isMonTue = weekday === 1 || weekday === 2;
+  const thursdayDate = isMonTue ? nextThursdayStr(today) : null;
+  return { today, weekday, weekdayName: MX_WEEKDAYS_ES[weekday], isWednesday, isMonTue, thursdayDate };
+}
+
 async function orderWithDetails(id) {
   const { rows } = await pool.query('SELECT * FROM orders WHERE id = $1', [id]);
   const o = rows[0];
@@ -22,6 +71,12 @@ async function orderWithDetails(id) {
   const lines = await pool.query('SELECT * FROM note_lines WHERE order_id = $1 ORDER BY id', [id]);
   const photos = await pool.query('SELECT id, mime_type FROM order_photos WHERE order_id = $1 ORDER BY id', [id]);
   const client = await pool.query('SELECT id, name, phone, shop_name FROM clients WHERE id = $1', [o.client_id]);
+  // delivery_date es DATE (un día de calendario, no un instante): se devuelve
+  // como 'YYYY-MM-DD' para que el navegador la muestre tal cual, sin moverla
+  // de día por la zona horaria (antes llegaba como medianoche UTC y en
+  // Querétaro se veía el día anterior).
+  const ddRaw = o.delivery_date ? (o.delivery_date instanceof Date ? o.delivery_date : new Date(o.delivery_date)) : null;
+  const deliveryDate = ddRaw && !Number.isNaN(ddRaw.getTime()) ? ddRaw.toISOString().slice(0, 10) : null;
   // Ramo photo: a quoted gallery ramo attaches its photo to the order.
   let ramoPhoto = null;
   let ramoTitle = null;
@@ -29,7 +84,7 @@ async function orderWithDetails(id) {
     const g = await pool.query('SELECT photo_url, title FROM gallery_items WHERE id = $1', [Number(o.ramo_id)]);
     if (g.rows[0]) { ramoPhoto = g.rows[0].photo_url || null; ramoTitle = g.rows[0].title; }
   }
-  return { ...o, items: items.rows, noteLines: lines.rows, photos: photos.rows, client: client.rows[0] || null, ramoPhoto, ramoTitle };
+  return { ...o, delivery_date: deliveryDate, items: items.rows, noteLines: lines.rows, photos: photos.rows, client: client.rows[0] || null, ramoPhoto, ramoTitle };
 }
 
 async function notifyOwner(type, title, body, orderId) {
@@ -41,6 +96,12 @@ async function notifyOwner(type, title, body, orderId) {
 
 // ---------- health ----------
 app.get('/api/health', (req, res) => res.json({ ok: true, app: 'veme-bodega-floral' }));
+
+// Regla de mayoreo vigente (sin sesión: la pestaña Tengo Florería es pública).
+// El navegador la consulta para mostrar el aviso correcto del día; el
+// servidor vuelve a aplicar la misma regla al crear el pedido, así que no se
+// puede saltar desde el cliente.
+app.get('/api/mayoreo-info', (req, res) => { res.json(mayoreoInfoFor(new Date())); });
 
 // ---------- owner (Bodega PIN) ----------
 app.get('/api/owner/status', asyncH(async (req, res) => {
@@ -168,6 +229,17 @@ app.delete('/api/gallery/:id', A.requireOwner, asyncH(async (req, res) => {
 }));
 
 // ---------- orders ----------
+// CONVENCIÓN DE HORAS: la hora de entrega que escribe el usuario (cliente,
+// dueño o personal) es hora de la Ciudad de México, sin zona horaria
+// ("YYYY-MM-DDTHH:MM"). El servidor de Render corre en UTC, así que al
+// guardar hay que interpretarla con la zona nombrada:
+//   ($N::timestamp AT TIME ZONE 'America/Mexico_City')
+// (México abolió el horario de verano en 2022, pero se usa la zona
+// nombrada y no un -06:00 fijo para que siga bien si eso cambia algún día).
+// Al leer, pg devuelve el TIMESTAMPTZ como Date y el JSON lo serializa en
+// UTC; el navegador lo muestra en su zona local, así que la hora escrita
+// se ve igual que se puso. Las filas viejas se corrigieron una sola vez
+// con la migración de schema.sql (delivery_tz_fixed).
 app.post('/api/orders', A.requireClient, asyncH(async (req, res) => {
   const b = req.body || {};
   const floreria = isFloreria(req.client);
@@ -175,17 +247,40 @@ app.post('/api/orders', A.requireClient, asyncH(async (req, res) => {
   if (!floreria && b.kind === 'mayoreo') return res.status(403).json({ error: 'Las cuentas de ramos no pueden pedir mayoreo' });
   if (!['mayoreo', 'menudeo', 'arreglo'].includes(b.kind)) return res.status(400).json({ error: 'Tipo de pedido inválido' });
 
-  // 3-hour rule for menudeo/arreglo
+  // 3-hour rule for menudeo/arreglo. La hora que escribe el cliente es
+  // hora de la Ciudad de México (hora local, sin zona). Se resuelve a un
+  // instante con la zona nombrada en SQL (no con new Date(), que en el
+  // servidor de Render — UTC — la leería como hora UTC y la dejaría 6
+  // horas antes, igual que le pasaba a delivery_datetime).
   if ((b.kind === 'menudeo' || b.kind === 'arreglo') && b.deliveryDatetime) {
-    const dt = new Date(b.deliveryDatetime);
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(b.deliveryDatetime)) {
+      return res.status(400).json({ error: 'Fecha y hora de entrega no válidas' });
+    }
+    const dtRow = await pool.query(
+      "SELECT ($1::timestamp AT TIME ZONE 'America/Mexico_City') AS dt", [b.deliveryDatetime]);
+    const dt = dtRow.rows[0].dt;
     if (dt.getTime() - Date.now() < 3 * 60 * 60 * 1000) {
       return res.status(400).json({ error: 'Pide con mínimo 3 horas de anticipación, o comunícate con un socio para entrega inmediata' });
     }
   }
+
+  // Reglas de mayoreo por día de semana (hora de la Ciudad de México).
+  // Miércoles: no se reciben pedidos de mayoreo de clientes. Lunes/martes:
+  // el pedido se entrega el próximo jueves, salvo que el cliente ya haya
+  // elegido otra fecha. Los pedidos manuales (dueño/personal) no pasan por
+  // aquí, así que el miércoles sí se pueden registrar a mano.
+  let mayoreoInfo = null;
+  if (b.kind === 'mayoreo') {
+    mayoreoInfo = mayoreoInfoFor(new Date());
+    if (mayoreoInfo.isWednesday) {
+      return res.status(400).json({ error: 'Estamos surtiendo. Hoy no es posible realizar pedido' });
+    }
+    if (mayoreoInfo.isMonTue && !b.deliveryDate) b.deliveryDate = mayoreoInfo.thursdayDate;
+  }
   const { rows } = await pool.query(
     `INSERT INTO orders (client_id, kind, ramo_id, occasion, description, budget, delivery_date,
-     delivery_datetime, delivery_address, recipient_name, requester_name, notes)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
+     delivery_datetime, delivery_address, recipient_name, requester_name, notes, delivery_tz_fixed)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,($8::timestamp AT TIME ZONE 'America/Mexico_City'),$9,$10,$11,$12,TRUE) RETURNING *`,
     [req.client.id, b.kind, b.ramoId || null, b.occasion || '', b.description || '', b.budget ?? null,
      b.deliveryDate || null, b.deliveryDatetime || null, b.deliveryAddress || '', b.recipientName || '',
      b.requesterName || '', b.notes || '']
@@ -213,7 +308,7 @@ app.post('/api/orders', A.requireClient, asyncH(async (req, res) => {
   if (b.kind === 'mayoreo') {
     await notifyOwner('mayoreo_nuevo', 'Nuevo pedido mayoreo', `Pedido #${order.id} de ${req.client.shop_name || req.client.name}`, order.id);
   }
-  res.json({ order: await orderWithDetails(order.id) });
+  res.json({ order: await orderWithDetails(order.id), ...(mayoreoInfo ? { mayoreoInfo } : {}) });
 }));
 
 app.get('/api/orders/mine', A.requireClient, asyncH(async (req, res) => {
@@ -255,8 +350,8 @@ async function insertManualOrder(b, registeredBy) {
   }
   const { rows } = await pool.query(
     `INSERT INTO orders (client_id, kind, status, channel, description, delivery_date,
-     delivery_datetime, recipient_name, requester_name, notes, delivered_at, delivered_by, registered_by)
-     VALUES ($1,'menudeo',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
+     delivery_datetime, recipient_name, requester_name, notes, delivered_at, delivered_by, registered_by, delivery_tz_fixed)
+     VALUES ($1,'menudeo',$2,$3,$4,$5,($6::timestamp AT TIME ZONE 'America/Mexico_City'),$7,$8,$9,$10,$11,$12,TRUE) RETURNING *`,
     [ext.rows[0].id, status, channel, description, b.deliveryDate || null, deliveryDatetime,
      clientName, clientName,
      (b.notes || '').trim(), status === 'entregado' ? new Date() : null,
@@ -438,6 +533,9 @@ app.post('/api/distribution/owner-handed-out', A.requireOwner, asyncH(async (req
 
 module.exports = app;
 
+// Helpers expuestos solo para pruebas locales (no son rutas públicas).
+app._mayoreo = { mxWeekday, mxDateStr, nextThursdayStr, mayoreoInfoFor };
+
 // ---------- workers (Personal) ----------
 app.post('/api/workers/login', asyncH(async (req, res) => {
   const { username, password } = req.body || {};
@@ -603,7 +701,7 @@ app.get('/api/notifications/worker', A.requireWorkerOrOwner, asyncH(async (req, 
       `INSERT INTO notifications (audience, type, title, body, order_id)
        SELECT 'worker','entrega_1h', $1, $2, $3
        WHERE NOT EXISTS (SELECT 1 FROM notifications WHERE audience='worker' AND type='entrega_1h' AND order_id=$3 AND created_at > now() - interval '2 hours')`,
-      [`Entrega en menos de 1 hora — pedido #${o.id}`, `Ramo/arreglo para ${o.recipient_name || 'cliente'} a las ${o.delivery_datetime}`, o.id]
+      [`Entrega en menos de 1 hora — pedido #${o.id}`, `Ramo/arreglo para ${o.recipient_name || 'cliente'} a las ${o.delivery_datetime ? new Date(o.delivery_datetime).toLocaleTimeString('es-MX', { timeZone: 'America/Mexico_City', hour: '2-digit', minute: '2-digit', hour12: false }) : ''}`, o.id]
     );
   }
   const list = await pool.query("SELECT * FROM notifications WHERE audience='worker' ORDER BY created_at DESC LIMIT 50");

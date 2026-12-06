@@ -114,6 +114,24 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS channel TEXT NOT NULL DEFAULT '';
 -- Quién registró el pedido manual: 'VeMe (dueño)' o el nombre del personal.
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS registered_by TEXT NOT NULL DEFAULT '';
 
+-- ¿La hora de entrega de este pedido ya está en hora de la Ciudad de México?
+-- Las filas nuevas se insertan con TRUE (ver server/app.js).
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_tz_fixed BOOLEAN NOT NULL DEFAULT FALSE;
+
+-- Migración de zona horaria (2026-12-05): delivery_datetime se guardaba
+-- interpretando la hora que escribe el usuario (hora de la Ciudad de México)
+-- como si fuera UTC, porque el servidor de Render corre en UTC. Todas las
+-- horas quedaron guardadas 6 horas antes de lo que el usuario puso
+-- (las 18:00 se veían como las 12:00). Se suman 6 horas solo a las filas
+-- aún no corregidas; la bandera evita que se aplique dos veces. Es seguro
+-- ejecutarla en cada arranque: después de la primera vez ya no cambia nada.
+-- Solo toca delivery_datetime: delivered_at / created_at son instantes
+-- reales y están correctos.
+-- (México abolió el horario de verano en 2022: la Ciudad de México es
+-- UTC-6 todo el año, así que +6 horas es exacto para todas las filas.)
+UPDATE orders SET delivery_datetime = delivery_datetime + interval '6 hours', delivery_tz_fixed = TRUE
+WHERE delivery_datetime IS NOT NULL AND NOT delivery_tz_fixed;
+
 CREATE TABLE IF NOT EXISTS order_items (
   id SERIAL PRIMARY KEY,
   order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
