@@ -333,7 +333,9 @@ app.patch('/api/orders/:id/status', A.requireOwner, asyncH(async (req, res) => {
     await pool.query("UPDATE orders SET status='entregado', delivered_at=now(), delivered_by='VeMe (dueño)' WHERE id=$1", [o.id]);
     // Delivered orders leave Pedidos; purchase list rebuilds from active orders only (computed live).
   } else {
-    await pool.query('UPDATE orders SET status=$1 WHERE id=$2', [status, o.id]);
+    // Al reabrir un pedido entregado (o cambiar entre estatus activos) se
+    // limpian los datos de entrega para no dejar una entrega vieja pegada.
+    await pool.query('UPDATE orders SET status=$1, delivered_at=NULL, delivered_by=NULL WHERE id=$2', [status, o.id]);
   }
   res.json({ order: await orderWithDetails(o.id) });
 }));
