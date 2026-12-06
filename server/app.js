@@ -311,14 +311,18 @@ app.post('/api/orders/manual-staff', A.requireWorkerOrOwner, asyncH(async (req, 
 }));
 
 app.get('/api/orders', A.requireOwner, asyncH(async (req, res) => {
-  const { rows } = await pool.query("SELECT id FROM orders WHERE status <> 'entregado' ORDER BY created_at DESC");
+  // Pedidos activos: entregados, cancelados y devueltos ya no están aquí
+  // (los entregados van a Historial; cancelados/devueltos también, para
+  // poder reabrirlos). Antes solo se excluía 'entregado', así que un pedido
+  // cancelado se quedaba en Pedidos para siempre y parecía no cancelarse.
+  const { rows } = await pool.query("SELECT id FROM orders WHERE status NOT IN ('entregado','cancelado','devuelto') ORDER BY created_at DESC");
   const orders = [];
   for (const r of rows) orders.push(await orderWithDetails(r.id));
   res.json({ orders });
 }));
 
 app.get('/api/orders/delivered', A.requireOwner, asyncH(async (req, res) => {
-  const { rows } = await pool.query("SELECT id FROM orders WHERE status = 'entregado' ORDER BY delivered_at DESC NULLS LAST");
+  const { rows } = await pool.query("SELECT id FROM orders WHERE status IN ('entregado','cancelado','devuelto') ORDER BY delivered_at DESC NULLS LAST, created_at DESC");
   const orders = [];
   for (const r of rows) orders.push(await orderWithDetails(r.id));
   res.json({ orders });
