@@ -239,6 +239,11 @@ async function insertManualOrder(b, registeredBy) {
   const ramoAmount = Number(b.ramoAmount) || 0;
   const deliveryAmount = Number(b.deliveryAmount) || 0;
   const status = b.status === 'entregado' ? 'entregado' : 'nuevo';
+  // Hora de entrega (opcional): se guarda en delivery_datetime, el mismo
+  // mecanismo que usa el formulario de ramos/arreglos del cliente
+  // (fecha + hora, "YYYY-MM-DDTHH:MM"). Solo con fecha y hora juntas.
+  const deliveryDatetime = b.deliveryDatetime
+    || (b.deliveryDate && b.deliveryTime ? `${b.deliveryDate}T${b.deliveryTime}` : null);
 
   let ext = await pool.query("SELECT id FROM clients WHERE phone = '0000000000'");
   if (!ext.rows[0]) {
@@ -250,9 +255,10 @@ async function insertManualOrder(b, registeredBy) {
   }
   const { rows } = await pool.query(
     `INSERT INTO orders (client_id, kind, status, channel, description, delivery_date,
-     recipient_name, requester_name, notes, delivered_at, delivered_by, registered_by)
-     VALUES ($1,'menudeo',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
-    [ext.rows[0].id, status, channel, description, b.deliveryDate || null, clientName, clientName,
+     delivery_datetime, recipient_name, requester_name, notes, delivered_at, delivered_by, registered_by)
+     VALUES ($1,'menudeo',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
+    [ext.rows[0].id, status, channel, description, b.deliveryDate || null, deliveryDatetime,
+     clientName, clientName,
      (b.notes || '').trim(), status === 'entregado' ? new Date() : null,
      status === 'entregado' ? registeredBy : null, registeredBy]
   );
@@ -278,6 +284,7 @@ async function insertManualOrder(b, registeredBy) {
 function manualOrderInputError(b) {
   if (!(b.clientName || '').trim() || !(b.product || b.description || '').trim()) return 'Cliente y producto son obligatorios';
   if ((Number(b.ramoAmount) || 0) < 0 || (Number(b.deliveryAmount) || 0) < 0) return 'Los montos no pueden ser negativos';
+  if (b.deliveryTime && !/^\d{2}:\d{2}(:\d{2})?$/.test(b.deliveryTime)) return 'La hora de entrega no es válida';
   return null;
 }
 

@@ -278,6 +278,7 @@ footer { text-align: center; color: var(--dim); padding: 18px; font-size: .9rem;
 .order-photos { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
 .order-photos img { width: 96px; height: 128px; object-fit: cover; border-radius: 8px; }
 .day-group h3 { margin: 16px 0 4px; }
+.hour-group { margin: 12px 0 4px; color: var(--accent); font-size: 1rem; }
 .countdown { font-weight: 700; color: var(--blush); }
 .subtabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0; }
 .subtabs .pill { position: relative; }
