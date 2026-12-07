@@ -71,6 +71,9 @@ async function orderWithDetails(id) {
   const lines = await pool.query('SELECT * FROM note_lines WHERE order_id = $1 ORDER BY id', [id]);
   const photos = await pool.query('SELECT id, mime_type FROM order_photos WHERE order_id = $1 ORDER BY id', [id]);
   const client = await pool.query('SELECT id, name, phone, shop_name FROM clients WHERE id = $1', [o.client_id]);
+  // Teléfono efectivo del pedido: el guardado a mano en el pedido manual,
+  // y si no hay, el de la cuenta del cliente (los pedidos de la página).
+  const clientPhone = (o.client_phone || '').trim() || (client.rows[0] ? client.rows[0].phone : '');
   // delivery_date es DATE (un día de calendario, no un instante): se devuelve
   // como 'YYYY-MM-DD' para que el navegador la muestre tal cual, sin moverla
   // de día por la zona horaria (antes llegaba como medianoche UTC y en
@@ -84,7 +87,7 @@ async function orderWithDetails(id) {
     const g = await pool.query('SELECT photo_url, title FROM gallery_items WHERE id = $1', [Number(o.ramo_id)]);
     if (g.rows[0]) { ramoPhoto = g.rows[0].photo_url || null; ramoTitle = g.rows[0].title; }
   }
-  return { ...o, delivery_date: deliveryDate, items: items.rows, noteLines: lines.rows, photos: photos.rows, client: client.rows[0] || null, ramoPhoto, ramoTitle };
+  return { ...o, delivery_date: deliveryDate, items: items.rows, noteLines: lines.rows, photos: photos.rows, client: client.rows[0] || null, clientPhone, ramoPhoto, ramoTitle };
 }
 
 async function notifyOwner(type, title, body, orderId) {
@@ -357,12 +360,12 @@ async function insertManualOrder(b, registeredBy) {
   const externalClientId = await getExternalClientId();
   const { rows } = await pool.query(
     `INSERT INTO orders (client_id, kind, status, channel, description, delivery_date,
-     delivery_datetime, recipient_name, requester_name, notes, delivered_at, delivered_by, registered_by, delivery_tz_fixed)
-     VALUES ($1,'menudeo',$2,$3,$4,$5,($6::timestamp AT TIME ZONE 'America/Mexico_City'),$7,$8,$9,$10,$11,$12,TRUE) RETURNING *`,
+     delivery_datetime, recipient_name, requester_name, notes, delivered_at, delivered_by, registered_by, client_phone, delivery_tz_fixed)
+     VALUES ($1,'menudeo',$2,$3,$4,$5,($6::timestamp AT TIME ZONE 'America/Mexico_City'),$7,$8,$9,$10,$11,$12,$13,TRUE) RETURNING *`,
     [externalClientId, status, channel, description, b.deliveryDate || null, deliveryDatetime,
      clientName, clientName,
      (b.notes || '').trim(), status === 'entregado' ? new Date() : null,
-     status === 'entregado' ? registeredBy : null, registeredBy]
+     status === 'entregado' ? registeredBy : null, registeredBy, (b.clientPhone || '').trim()]
   );
   const order = rows[0];
   await pool.query(
@@ -432,12 +435,12 @@ async function insertManualMayoreoOrder(b, registeredBy) {
   const externalClientId = await getExternalClientId();
   const { rows } = await pool.query(
     `INSERT INTO orders (client_id, kind, status, channel, description, delivery_date,
-     delivery_datetime, recipient_name, requester_name, notes, delivered_at, delivered_by, registered_by, delivery_tz_fixed)
-     VALUES ($1,'mayoreo',$2,$3,$4,$5,NULL,$6,$7,$8,$9,$10,$11,TRUE) RETURNING *`,
+     delivery_datetime, recipient_name, requester_name, notes, delivered_at, delivered_by, registered_by, client_phone, delivery_tz_fixed)
+     VALUES ($1,'mayoreo',$2,$3,$4,$5,NULL,$6,$7,$8,$9,$10,$11,$12,TRUE) RETURNING *`,
     [externalClientId, status, channel, description, b.deliveryDate || null,
      clientName, clientName, (b.notes || '').trim(),
      status === 'entregado' ? new Date() : null,
-     status === 'entregado' ? registeredBy : null, registeredBy]
+     status === 'entregado' ? registeredBy : null, registeredBy, (b.clientPhone || '').trim()]
   );
   const order = rows[0];
   for (const it of items) {
@@ -590,13 +593,15 @@ app.delete('/api/purchase-list/owner-item/:id', A.requireOwner, asyncH(async (re
 }));
 
 app.get('/api/distribution', A.requireOwner, asyncH(async (req, res) => {
+  // Repartición es solo para mayoreo: los pedidos de ramos (menudeo y
+  // arreglos) se hacen en la bodega y no se reparten, así que no salen aquí.
   const { rows } = await pool.query(
     `SELECT o.id AS order_id, o.kind, c.name AS client_name, c.shop_name, oi.label, oi.unit_label,
             SUM(oi.qty) AS qty, COALESCE(dm.handed_out, false) AS handed_out
      FROM order_items oi JOIN orders o ON o.id = oi.order_id
      JOIN clients c ON c.id = o.client_id
      LEFT JOIN distribution_marks dm ON dm.order_id = oi.order_id AND dm.flower_key = oi.label
-     WHERE o.status NOT IN ('entregado','cancelado','devuelto')
+     WHERE o.status NOT IN ('entregado','cancelado','devuelto') AND o.kind = 'mayoreo'
      GROUP BY o.id, o.kind, c.name, c.shop_name, oi.label, oi.unit_label, dm.handed_out
      ORDER BY oi.label, o.id`
   );
@@ -676,7 +681,7 @@ app.delete('/api/workers/:id', A.requireOwner, asyncH(async (req, res) => {
 // Worker day schedule: active orders, ramos/arreglos by delivery time first.
 app.get('/api/workers/schedule', A.requireWorkerOrOwner, asyncH(async (req, res) => {
   const { rows } = await pool.query(
-    `SELECT o.*, c.name AS client_name, c.phone AS client_phone, c.shop_name
+    `SELECT o.*, c.name AS client_name, COALESCE(NULLIF(o.client_phone, ''), c.phone) AS client_phone, c.shop_name
      FROM orders o JOIN clients c ON c.id = o.client_id
      WHERE o.status NOT IN ('entregado','cancelado','devuelto')
      ORDER BY (o.delivery_datetime IS NULL), o.delivery_datetime, o.created_at`
