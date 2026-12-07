@@ -778,7 +778,7 @@ async function renderOwnerView(view) {
       const renderCard = (o) => { try {
         const who = o.channel ? (o.requester_name || o.client?.name || '') : (o.client?.shop_name || o.client?.name || '');
         const chip = o.channel ? ` · <span class="chip">${o.kind === 'mayoreo' ? 'Manual mayoreo' : 'Manual'} · ${esc(o.channel)}</span>` : '';
-        return `<div class="card"><b>#${o.id}</b> · ${kindLabel(o.kind)} · ${esc(o.status)}${chip}${fmtTime(o.delivery_datetime) ? ` · <span class="chip">⏰ ${esc(fmtTime(o.delivery_datetime))}</span>` : ''} · ${esc(who)} · ${esc(o.client?.phone || '')}
+        return `<div class="card"><b>#${o.id}</b> · ${kindLabel(o.kind)} · ${esc(o.status)}${chip}${fmtTime(o.delivery_datetime) ? ` · <span class="chip">⏰ ${esc(fmtTime(o.delivery_datetime))}</span>` : ''} · ${esc(who)} · ${esc(o.clientPhone || o.client?.phone || '')}
         <div class="muted">${o.items.map((i) => `${fmtQty(i.qty)} ${esc(i.label)}`).join(' · ') || esc(o.description || '')}</div>
         <div class="muted">Entrega: ${fmtDateTime(o.delivery_datetime || o.delivery_date)} · ${esc(o.delivery_address || '')} · Recibe: ${esc(o.recipient_name || '')}</div>
         ${o.ramoPhoto ? `<img src="${esc(o.ramoPhoto)}" class="order-photo" alt="Ramo del pedido">` : ''}
@@ -787,7 +787,7 @@ async function renderOwnerView(view) {
         ${o.channel && o.registered_by ? `<div class="muted">Registrado por: ${esc(o.registered_by)}</div>` : ''}
         <div class="row"><select id="st-${o.id}">${['nuevo', 'confirmado', 'en_preparacion', 'listo', 'entregado', 'cancelado'].map((s) => `<option ${s === o.status ? 'selected' : ''}>${s}</option>`).join('')}</select>
         <button class="ghost" onclick="setStatus(${o.id})">Cambiar estatus</button>
-        <button class="ghost" onclick="editNota(${o.id})">Nota / precios</button>${waButton(o.client?.phone, waOrderText(o, who))}</div>
+        <button class="ghost" onclick="editNota(${o.id})">Nota / precios</button>${waButton(o.clientPhone || o.client?.phone, waOrderText(o, who))}</div>
         <div id="nota-edit-${o.id}"></div></div>`;
       } catch (e) { console.error('No se pudo mostrar el pedido #' + (o && o.id), e); return `<div class="card"><b>#${o && o.id}</b> · No se pudo mostrar este pedido.</div>`; } };
       const renderList = (list) => list.map(renderCard).join('') || '<p class="muted">Sin pedidos.</p>';
@@ -818,8 +818,9 @@ async function renderOwnerView(view) {
       let menHtml = '<p class="muted">Sin pedidos.</p>';
       try { mayHtml = renderList(may); menHtml = renderMenudeo(men); } catch (e) { console.error('No se pudieron mostrar los pedidos', e); }
       box.innerHTML = `<div class="card"><h3>Registrar pedido manual</h3>
-        <p class="muted">Para pedidos que llegan fuera de la página (Messenger, WhatsApp, tienda). Quedan guardados como un pedido más: aparecen aquí en Pedidos, en la Lista de compra y en Repartición, y en Historial cuando se marcan entregados.</p>
+        <p class="muted">Para pedidos que llegan fuera de la página (Messenger, WhatsApp, tienda). Quedan guardados como un pedido más: aparecen aquí en Pedidos y en la Lista de compra (los de mayoreo también en Repartición), y en Historial cuando se marcan entregados.</p>
         <div class="row"><input id="mo-client" placeholder="Cliente (ej. Lorena Elías)" style="max-width:220px">
+        <input id="mo-phone" type="tel" placeholder="Teléfono / WhatsApp (opcional)" style="max-width:190px">
         <select id="mo-channel" style="max-width:160px"><option>Messenger</option><option>WhatsApp</option><option>Tienda</option><option>Otro</option></select></div>
         <div class="row"><input id="mo-product" placeholder="Producto / descripción (ej. Ramo de 50 rosas)" style="flex:1;min-width:220px"></div>
         <div class="row"><input id="mo-ramo" type="number" min="0" step="0.01" placeholder="Precio del ramo ($)" style="max-width:170px">
@@ -835,6 +836,7 @@ async function renderOwnerView(view) {
         <h4>Pedido manual de mayoreo</h4>
         <p class="muted">Para pedidos de mayoreo que llegan fuera de la página (Messenger, WhatsApp, tienda). Las flores quedan con precio por confirmar: el dueño pone los precios en la nota, como con los pedidos de mayoreo de la página.</p>
         <div class="row"><input id="mmo-client" placeholder="Cliente / florería (ej. Florería Rosas)" style="max-width:220px">
+        <input id="mmo-phone" type="tel" placeholder="Teléfono / WhatsApp (opcional)" style="max-width:190px">
         <select id="mmo-channel" style="max-width:160px"><option>Messenger</option><option>WhatsApp</option><option>Tienda</option><option>Otro</option></select></div>
         <div id="mmo-rows"></div>
         <div class="row"><button class="ghost" onclick="addManualMayoreoRow('mmo')">+ Agregar flor</button></div>
@@ -953,6 +955,7 @@ window.submitManualOrder = async () => {
     const moTime = $('#mo-time').value || null;
     const body = {
       clientName: $('#mo-client').value.trim(),
+      clientPhone: ($('#mo-phone').value || '').trim(),
       channel: $('#mo-channel').value,
       product: $('#mo-product').value.trim(),
       ramoAmount: Number($('#mo-ramo').value) || 0,
@@ -978,6 +981,7 @@ window.submitStaffManualOrder = async () => {
     const smoTime = $('#smo-time').value || null;
     const body = {
       clientName: $('#smo-client').value.trim(),
+      clientPhone: ($('#smo-phone').value || '').trim(),
       channel: $('#smo-channel').value,
       product: $('#smo-product').value.trim(),
       ramoAmount: Number($('#smo-ramo').value) || 0,
@@ -1035,6 +1039,7 @@ window.submitManualMayoreoOrder = async () => {
     const items = collectManualMayoreoItems('mmo');
     const body = {
       clientName: $('#mmo-client').value.trim(),
+      clientPhone: ($('#mmo-phone').value || '').trim(),
       channel: $('#mmo-channel').value,
       items,
       deliveryDate: $('#mmo-date').value || null,
@@ -1054,6 +1059,7 @@ window.submitStaffManualMayoreoOrder = async () => {
     const items = collectManualMayoreoItems('smmo');
     const body = {
       clientName: $('#smmo-client').value.trim(),
+      clientPhone: ($('#smmo-phone').value || '').trim(),
       channel: $('#smmo-channel').value,
       items,
       deliveryDate: $('#smmo-date').value || null,
@@ -1169,8 +1175,9 @@ async function loadWorkerPanel() {
     // aquí para que el agrupado por día y hora sea seguro.
     sortByDelivery(orders).forEach((o) => { const k = dayLabel(o); (groups[k] = groups[k] || []).push(o); });
     $('#worker-schedule').innerHTML = `<div class="card"><h3>Registrar pedido manual</h3>
-      <p class="muted">Para pedidos que llegan fuera de la página (Messenger, WhatsApp, tienda). Quedan guardados como un pedido más: aparecen en tus pedidos activos, en la Lista de compra y en Repartición, y en Historial cuando se marcan entregados. El dueño ve que lo registraste tú.</p>
+      <p class="muted">Para pedidos que llegan fuera de la página (Messenger, WhatsApp, tienda). Quedan guardados como un pedido más: aparecen en tus pedidos activos y en la Lista de compra (los de mayoreo también en Repartición), y en Historial cuando se marcan entregados. El dueño ve que lo registraste tú.</p>
       <div class="row"><input id="smo-client" placeholder="Cliente (ej. Lorena Elías)" style="max-width:220px">
+      <input id="smo-phone" type="tel" placeholder="Teléfono / WhatsApp (opcional)" style="max-width:190px">
       <select id="smo-channel" style="max-width:160px"><option>Messenger</option><option>WhatsApp</option><option>Tienda</option><option>Otro</option></select></div>
       <div class="row"><input id="smo-product" placeholder="Producto / descripción (ej. Ramo de 50 rosas)" style="flex:1;min-width:220px"></div>
       <div class="row"><input id="smo-ramo" type="number" min="0" step="0.01" placeholder="Precio del ramo ($)" style="max-width:170px">
@@ -1186,6 +1193,7 @@ async function loadWorkerPanel() {
       <h4>Pedido manual de mayoreo</h4>
       <p class="muted">Para pedidos de mayoreo que llegan fuera de la página (Messenger, WhatsApp, tienda). Las flores quedan con precio por confirmar: el dueño pone los precios en la nota, como con los pedidos de mayoreo de la página.</p>
       <div class="row"><input id="smmo-client" placeholder="Cliente / florería (ej. Florería Rosas)" style="max-width:220px">
+      <input id="smmo-phone" type="tel" placeholder="Teléfono / WhatsApp (opcional)" style="max-width:190px">
       <select id="smmo-channel" style="max-width:160px"><option>Messenger</option><option>WhatsApp</option><option>Tienda</option><option>Otro</option></select></div>
       <div id="smmo-rows"></div>
       <div class="row"><button class="ghost" onclick="addManualMayoreoRow('smmo')">+ Agregar flor</button></div>
