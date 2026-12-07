@@ -15,6 +15,11 @@
 <meta name="twitter:title" content="VeMe Bodega Floral — Flores frescas de la mejor calidad">
 <meta name="twitter:description" content="Flores frescas de la mejor calidad, mayoreo y menudeo, en Mega Plaza Corregidora Norte, Querétaro.">
 <meta name="twitter:image" content="https://vemebodegafloral.com/gallery/logo.jpg">
+<meta name="theme-color" content="#f7a8c4">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="VeMe">
+<link rel="apple-touch-icon" href="/gallery/logo.jpg">
 <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -247,7 +252,7 @@
       <div id="owner-auth"></div>
       <div id="owner-panel" style="display:none">
         <div class="row"><span id="owner-badge"></span><button class="ghost" id="btn-owner-logout">Salir del modo dueño</button>
-        <button class="ghost" id="btn-owner-notify">🔔 Activar avisos</button></div>
+        <button class="ghost" id="btn-owner-notify">🔔 Activar notificaciones</button></div>
         <div class="subtabs">
           <button class="pill active" data-owner-view="pedidos">Pedidos</button>
           <button class="pill" data-owner-view="historial">Historial</button>
@@ -271,7 +276,7 @@
       <div id="worker-panel" style="display:none">
         <h3 style="margin-top:0">VeMe Bodega Floral · Panel de trabajo / Personal</h3>
         <div class="row"><span id="worker-chip"></span><button class="ghost" id="btn-worker-logout">Salir del panel</button>
-        <button class="ghost" id="btn-worker-notify">🔔 Avisos del navegador</button></div>
+        <button class="ghost" id="btn-worker-notify">🔔 Activar notificaciones</button></div>
         <p class="muted">Aquí ves los pedidos del día con fecha y hora. Si un ramo está a menos de 1 hora de salir, te avisamos. Selecciona los ramos ya hechos; si te atrasas en un pedido no puedes seleccionar otro hasta entregarlo o cancelarlo con autorización del dueño.</p>
         <div id="worker-tiles" class="tiles"></div>
         <div id="worker-alerts"></div>
@@ -302,6 +307,14 @@
     </div>
     <div id="auth-fields"></div>
     <div id="auth-msg" class="muted"></div>
+  </div>
+</div>
+
+<!-- notifications guide modal -->
+<div class="modal" id="notify-modal">
+  <div class="modal-card">
+    <div class="row" style="justify-content:space-between"><h2 id="notify-title" style="margin:0">🔔 Activar notificaciones</h2><button class="ghost" id="notify-close">✕</button></div>
+    <div id="notify-body"></div>
   </div>
 </div>
 

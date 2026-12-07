@@ -265,6 +265,9 @@ footer { text-align: center; color: var(--dim); padding: 18px; font-size: .9rem;
 .modal.open { display: flex; }
 .modal-card { background: var(--surface); border-radius: 18px 18px 0 0; width: 100%; max-width: 520px; padding: 20px; max-height: 88vh; overflow: auto; }
 @media (min-width: 640px) { .modal { align-items: center; } .modal-card { border-radius: 18px; } }
+.notify-steps { margin: 10px 0 10px 20px; }
+.notify-steps li { margin: 9px 0; }
+.notify-ok { color: #2e7d32; font-weight: 700; }
 .seg { display: flex; gap: 6px; margin: 8px 0; }
 .seg button { flex: 1; border: 1px solid var(--border); background: var(--surface); color: var(--text); padding: 9px; border-radius: 999px; cursor: pointer; font-weight: 600; }
 .seg button.active { background: var(--accent); color: #fff; border-color: var(--accent); }

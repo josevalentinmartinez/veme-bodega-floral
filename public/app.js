@@ -627,12 +627,81 @@ async function renderOwnerAuth() {
   const login = $('#btn-owner-login'); if (login) login.onclick = () => go('/api/owner/login');
 }
 $('#btn-owner-logout').onclick = () => { localStorage.removeItem('veme_owner_token'); location.reload(); };
-$('#btn-owner-notify').onclick = async () => {
+
+// ---------- notificaciones (iPhone / navegador) ----------
+// En iPhone, Safari solo permite avisos cuando VeMe está agregada a la
+// pantalla de inicio y se permitieron las notificaciones. Por eso el botón
+// abre una guía en español en lugar de pedir el permiso a ciegas.
+// Los avisos llegan mientras VeMe está abierta; no se promete que lleguen
+// con la app cerrada porque eso necesita otra configuración.
+const seenNotifyIds = new Set();
+function notifySupported() { try { return 'Notification' in window; } catch { return false; } }
+function notifyPermission() { return notifySupported() ? Notification.permission : 'unsupported'; }
+function isIOS() { try { return /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); } catch { return false; } }
+function isStandalone() { try { return window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches; } catch { return false; } }
+function refreshNotifyButtons() {
+  const label = notifyPermission() === 'granted' ? '🔔 Avisos activados ✓' : '🔔 Activar notificaciones';
+  ['btn-owner-notify', 'btn-worker-notify'].forEach((id) => { const b = document.getElementById(id); if (b) b.textContent = label; });
+}
+function closeNotifyModal() { $('#notify-modal').classList.remove('open'); }
+function maybeBrowserNotify(n) {
   try {
-    const p = await Notification.requestPermission();
-    alert(p === 'granted' ? 'Avisos activados en este navegador.' : 'No se activaron los avisos.');
-  } catch { alert('Este navegador no permite avisos.'); }
-};
+    // Solo avisa por el navegador cuando VeMe no está al frente: si la
+    // página está visible, los avisos ya se ven dentro del panel.
+    if (!n || !n.id || !document.hidden || seenNotifyIds.has(n.id) || notifyPermission() !== 'granted') return;
+    seenNotifyIds.add(n.id);
+    new Notification('VeMe Bodega Floral', { body: `${n.title || 'Nuevo aviso'} — ${n.body || ''}`.slice(0, 120) });
+  } catch { /* los avisos del navegador son opcionales */ }
+}
+function openNotifyGuide() {
+  const body = $('#notify-body');
+  const perm = notifyPermission();
+  if (perm === 'unsupported') {
+    body.innerHTML = `<p>Este navegador no permite avisos.</p>
+      <p class="muted">En iPhone, abre VeMe en <b>Safari</b>, agrégala a tu pantalla de inicio y permite las notificaciones desde la app instalada.</p>
+      <div class="row"><button class="primary" id="notify-done">Entendido</button></div>`;
+  } else if (perm === 'granted') {
+    body.innerHTML = `<p class="notify-ok">✓ Avisos activados en este dispositivo.</p>
+      <p class="muted">Te avisaremos de pedidos nuevos y de ramos por salir mientras tengas VeMe abierta. Si algún día dejan de llegar, revisa en Ajustes del iPhone → VeMe → Notificaciones que sigan permitidas.</p>
+      <div class="row"><button class="primary" id="notify-test">Enviar aviso de prueba</button><button class="ghost" id="notify-done">Cerrar</button></div>
+      <div id="notify-msg" class="muted"></div>`;
+    $('#notify-test').onclick = () => { try { new Notification('VeMe Bodega Floral', { body: 'Prueba: los avisos están funcionando. 🌸' }); $('#notify-msg').textContent = 'Aviso de prueba enviado.'; } catch { $('#notify-msg').textContent = 'No se pudo enviar el aviso de prueba.'; } };
+  } else if (perm === 'denied') {
+    body.innerHTML = `<p>Los avisos están bloqueados en este dispositivo.</p>
+      <p class="muted">Para volver a activarlos: abre <b>Ajustes del iPhone → VeMe → Notificaciones</b> y actívalas. Si abriste VeMe en Safari sin instalarla, primero agrégala a tu pantalla de inicio (pídele a alguien del equipo que te ayude con los pasos) y permite las notificaciones desde la app instalada.</p>
+      <div class="row"><button class="primary" id="notify-done">Entendido</button></div>`;
+  } else if (isIOS() && !isStandalone()) {
+    body.innerHTML = `<p>En iPhone, los avisos solo se pueden activar si VeMe está instalada en tu pantalla de inicio. En Safari sin instalar no se pueden activar.</p>
+      <ol class="notify-steps">
+        <li>Abre <b>VeMe en Safari</b> (vemebodegafloral.com).</li>
+        <li>Toca el botón <b>Compartir</b> (el cuadro con la flecha hacia arriba).</li>
+        <li>Elige <b>“Agregar a pantalla de inicio”</b> y toca <b>Agregar</b>.</li>
+        <li>Abre VeMe desde el ícono nuevo en tu pantalla de inicio.</li>
+        <li>Aquí mismo, toca <b>“Activar notificaciones”</b> y luego <b>Permitir</b>.</li>
+      </ol>
+      <p class="muted">Después de eso te avisaremos de pedidos nuevos y de ramos por salir mientras tengas la app abierta.</p>
+      <div class="row"><button class="primary" id="notify-done">Entendido</button></div>`;
+  } else {
+    body.innerHTML = `<p>Activa los avisos para enterarte de pedidos nuevos y de ramos por salir.</p>
+      <p class="muted">En iPhone funcionan cuando VeMe está instalada en tu pantalla de inicio. Si la abriste en Safari sin instalarla, primero agrégala a tu pantalla de inicio y vuelve a entrar desde el ícono.</p>
+      <div class="row"><button class="primary" id="notify-allow">Activar notificaciones</button><button class="ghost" id="notify-done">Ahora no</button></div>
+      <div id="notify-msg" class="muted"></div>`;
+    $('#notify-allow').onclick = async () => {
+      try {
+        const p = await Notification.requestPermission();
+        if (p === 'granted') { refreshNotifyButtons(); $('#notify-msg').innerHTML = '<span class="notify-ok">✓ Avisos activados.</span>'; try { new Notification('VeMe Bodega Floral', { body: 'Prueba: los avisos están funcionando. 🌸' }); } catch { /* aviso de prueba opcional */ } }
+        else { $('#notify-msg').textContent = 'No se activaron los avisos. Puedes intentarlo de nuevo cuando quieras.'; }
+      } catch { $('#notify-msg').textContent = 'Este navegador no permite avisos.'; }
+    };
+  }
+  const done = document.getElementById('notify-done'); if (done) done.onclick = closeNotifyModal;
+  $('#notify-modal').classList.add('open');
+}
+$('#notify-close').onclick = closeNotifyModal;
+$('#notify-modal').addEventListener('click', (e) => { if (e.target.id === 'notify-modal') closeNotifyModal(); });
+$('#btn-owner-notify').onclick = openNotifyGuide;
+$('#btn-worker-notify').onclick = openNotifyGuide;
+refreshNotifyButtons();
 async function renderOwnerBadges() {
   try {
     const { requests } = await apiOwner('/api/authorization-requests');
@@ -645,6 +714,7 @@ async function renderOwnerBadges() {
     bc.style.display = unatt ? '' : 'none'; bc.textContent = unatt;
     const { notifications } = await apiOwner('/api/notifications/owner');
     const unread = notifications.filter((n) => !n.read);
+    unread.forEach(maybeBrowserNotify);
     $('#owner-alerts').innerHTML = unread.length ? unread.slice(0, 5).map((n) => `<div class="amber"><b>${esc(n.title)}</b><br>${esc(n.body)}</div>`).join('') : '';
     $('#owner-badge').innerHTML = unread.length ? `<span class="count-badge">${unread.length} aviso${unread.length === 1 ? '' : 's'}</span>` : '';
   } catch { /* sin sesión de dueño */ }
@@ -1023,12 +1093,6 @@ async function renderWorkerAuth() {
   };
 }
 $('#btn-worker-logout').onclick = () => { localStorage.removeItem('veme_staff_token'); location.reload(); };
-$('#btn-worker-notify').onclick = async () => {
-  try {
-    const p = await Notification.requestPermission();
-    alert(p === 'granted' ? 'Avisos del navegador activados.' : 'No se activaron los avisos.');
-  } catch { alert('Este navegador no permite avisos.'); }
-};
 function countdownText(o) {
   if (!o.delivery_datetime) return '';
   const ms = new Date(o.delivery_datetime) - Date.now();
@@ -1050,6 +1114,7 @@ function dayLabel(o) {
 async function loadWorkerPanel() {
   try {
     const { notifications } = await apiStaff('/api/notifications/worker');
+    notifications.filter((n) => !n.read).forEach(maybeBrowserNotify);
     $('#worker-alerts').innerHTML = notifications.filter((n) => !n.read).map((n) => `<div class="warn"><b>${esc(n.title)}</b><br>${esc(n.body)}</div>`).join('');
     const { orders: rawSchedule, delayedBlocked } = await apiStaff('/api/workers/schedule');
     const orders = (rawSchedule || []).filter((o) => o && typeof o === 'object');
