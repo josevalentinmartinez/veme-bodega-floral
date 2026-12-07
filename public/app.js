@@ -495,7 +495,7 @@ function applyMayoreoRule() {
     // Lunes/martes: la entrega es el próximo jueves; la fecha se prellena
     // con ese jueves (si la clienta ya eligió otra fecha, se respeta la suya).
     if (dateInput && !dateInput.value) dateInput.value = mayoreoRule.thursdayDate;
-    box.innerHTML = `<div class="amber"><b>Tu pedido se entrega el próximo jueves</b> (${esc(fmtDateLong(mayoreoRule.thursdayDate))}).<br><span class="muted">Si necesitas tu flor otro día, elige la fecha abajo.</span></div>`;
+    box.innerHTML = `<div class="amber"><b>Su flor estará disponible a partir del jueves</b> (${esc(fmtDateLong(mayoreoRule.thursdayDate))}).<br><span class="muted">Si necesita su flor otro día, elija la fecha abajo.</span></div>`;
   } else {
     // Jueves a domingo: preguntar para qué día necesitan su flor.
     box.innerHTML = `<div class="amber"><b>¿Para qué día necesitas tu flor?</b> Elige la fecha abajo.<br><span class="muted">Para cualquier aclaración, llámanos al <a href="tel:+522296463787">229 646 3787</a>.</span></div>`;
@@ -518,12 +518,12 @@ $('#btn-send-mayoreo').onclick = async () => {
     }
     const r = await api('/api/orders', { body: { kind: 'mayoreo', manualItems, deliveryDate: dateVal, notes: $('#mayoreo-notes').value } });
     const info = r.mayoreoInfo || mayoreoRule;
-    let msg = `<p><b>¡Lista enviada!</b> Pedido mayoreo #${r.order.id}. Precios por confirmar.</p>`;
+    let msg = `<p><b>¡Gracias! Hemos recibido su pedido. Pedido mayoreo #${r.order.id}. Precios por confirmar.</b></p>`;
     if (info && info.isMonTue) {
-      // Lunes/martes: el pedido se entrega el próximo jueves.
-      msg += `<p><b>Tu pedido se entrega el próximo jueves</b> (${esc(fmtDateLong(info.thursdayDate))}).</p>`;
+      // Lunes/martes: la flor está disponible a partir del jueves.
+      msg += `<p><b>Su flor estará disponible a partir del jueves</b> (${esc(fmtDateLong(info.thursdayDate))}).</p>`;
     } else if (dateVal) {
-      msg += `<p>Te lo entregamos el ${esc(fmtDateLong(dateVal))}. Para cualquier aclaración, llámanos al 229 646 3787.</p>`;
+      msg += `<p>Su flor estará disponible el ${esc(fmtDateLong(dateVal))}. Para cualquier aclaración, llámanos al 229 646 3787.</p>`;
     }
     $('#mayoreo-result').innerHTML = msg;
   } catch (e) { $('#mayoreo-result').textContent = e.message; }
@@ -702,6 +702,41 @@ $('#notify-modal').addEventListener('click', (e) => { if (e.target.id === 'notif
 $('#btn-owner-notify').onclick = openNotifyGuide;
 $('#btn-worker-notify').onclick = openNotifyGuide;
 refreshNotifyButtons();
+
+// ---------- WhatsApp al cliente ----------
+// Botón en las tarjetas de pedido (Bodega y Personal) y en las
+// conversaciones: abre WhatsApp con el número del cliente y un mensaje
+// formal ya escrito. Solo aparece cuando el pedido tiene un teléfono real:
+// los pedidos manuales cuelgan del cliente compartido "Cliente externo"
+// (teléfono 0000000000) y no muestran el botón.
+function waNumber(phone) {
+  const d = String(phone || '').replace(/\D/g, '');
+  if (!d || /^0+$/.test(d)) return '';
+  if (d.length === 10) return '52' + d; // México, sin lada internacional
+  if (d.length === 12 && d.startsWith('52')) return d;
+  if (d.length === 11 && d.startsWith('1')) return '52' + d.slice(1);
+  return d;
+}
+function waOrderText(o, name) {
+  const who = (name || '').trim() || 'usted';
+  const base = `Hola ${who}, le escribimos de VeMe Bodega Floral 🌸 sobre su pedido #${o.id}`;
+  const dt = o.delivery_datetime || o.delivery_date;
+  if (o.kind === 'mayoreo') {
+    if (dt) {
+      const d = parseDateValue(dt);
+      if (d && d.getDay() === 4) return `${base}. Hemos recibido su pedido; su flor estará disponible a partir del jueves.`;
+      return `${base}. Hemos recibido su pedido; su flor estará disponible el ${fmtDateLong(dt)}.`;
+    }
+    return `${base}. Hemos recibido su pedido; su flor estará disponible a partir del jueves.`;
+  }
+  if (dt) return `${base}. Entrega: ${fmtDateTime(dt)}. Quedamos a sus órdenes.`;
+  return `${base}. Quedamos a sus órdenes.`;
+}
+function waButton(phone, text) {
+  const num = waNumber(phone);
+  if (!num) return '';
+  return ` <a class="ghost" style="display:inline-block;text-decoration:none;background:#25d366;color:#fff;border-color:#25d366" href="https://wa.me/${num}?text=${encodeURIComponent(text)}" target="_blank" rel="noopener">💬 WhatsApp</a>`;
+}
 async function renderOwnerBadges() {
   try {
     const { requests } = await apiOwner('/api/authorization-requests');
@@ -752,7 +787,7 @@ async function renderOwnerView(view) {
         ${o.channel && o.registered_by ? `<div class="muted">Registrado por: ${esc(o.registered_by)}</div>` : ''}
         <div class="row"><select id="st-${o.id}">${['nuevo', 'confirmado', 'en_preparacion', 'listo', 'entregado', 'cancelado'].map((s) => `<option ${s === o.status ? 'selected' : ''}>${s}</option>`).join('')}</select>
         <button class="ghost" onclick="setStatus(${o.id})">Cambiar estatus</button>
-        <button class="ghost" onclick="editNota(${o.id})">Nota / precios</button></div>
+        <button class="ghost" onclick="editNota(${o.id})">Nota / precios</button>${waButton(o.client?.phone, waOrderText(o, who))}</div>
         <div id="nota-edit-${o.id}"></div></div>`;
       } catch (e) { console.error('No se pudo mostrar el pedido #' + (o && o.id), e); return `<div class="card"><b>#${o && o.id}</b> · No se pudo mostrar este pedido.</div>`; } };
       const renderList = (list) => list.map(renderCard).join('') || '<p class="muted">Sin pedidos.</p>';
@@ -837,7 +872,7 @@ async function renderOwnerView(view) {
       box.innerHTML = `<h3>Conversaciones con clientes</h3>` + (conversations.map((c) => `<div class="card"><b>${esc(c.client_name)}</b> · ${esc(c.client_phone)} · ${c.attendant_name ? 'Atiende: ' + esc(c.attendant_name) : 'Sin atender'} · ${c.open ? 'Abierta' : 'Cerrada'}
         ${c.messages.map((m) => `<div><b>${esc(m.sender_name)}:</b> ${esc(m.body)}</div>`).join('')}
         ${c.open ? `<div class="row"><input id="owner-reply-${c.id}" placeholder="Responder…"><button class="ghost" onclick="ownerReply(${c.id})">Enviar</button>
-        <button class="ghost" onclick="ownerCloseConv(${c.id})">Cerrar conversación</button></div>` : ''}</div>`).join('') || '<p class="muted">Sin conversaciones.</p>');
+        <button class="ghost" onclick="ownerCloseConv(${c.id})">Cerrar conversación</button>${waButton(c.client_phone, `Hola ${c.client_name}, le escribimos de VeMe Bodega Floral 🌸.`)}</div>` : ''}</div>`).join('') || '<p class="muted">Sin conversaciones.</p>');
     } else if (view === 'reparto') {
       const d = await apiOwner('/api/distribution');
       const byFlower = {};
@@ -1184,7 +1219,7 @@ async function loadWorkerPanel() {
       <button class="ghost" onclick="workerStatus(${o.id},'en_preparacion')">En preparación</button>
       <button class="ghost" onclick="workerStatus(${o.id},'listo')">Listo</button>
       <button class="ghost" onclick="workerStatus(${o.id},'entregado')">Entregado</button>
-      <button class="ghost" onclick="askAuth(${o.id})">Pedir autorización</button></div></div>`).join('')).join('') + '</div>';
+      <button class="ghost" onclick="askAuth(${o.id})">Pedir autorización</button>${waButton(o.clientPhone, waOrderText(o, o.clientName))}</div></div>`).join('')).join('') + '</div>';
       }).join('');
     const calcSmoTotal = () => { const t = document.getElementById('smo-total'); const r = document.getElementById('smo-ramo'); const d = document.getElementById('smo-delivery'); if (t) t.value = ((Number(r && r.value) || 0) + (Number(d && d.value) || 0)).toFixed(2); };
     const smoRamo = document.getElementById('smo-ramo'); if (smoRamo) smoRamo.oninput = calcSmoTotal;
@@ -1192,7 +1227,7 @@ async function loadWorkerPanel() {
     orders.forEach((o) => loadStaffOrderPhotos(o));
     $('#worker-conversations').innerHTML = `<h3>Conversaciones</h3>` + conversations.filter((c) => c.open).map((c) => `<div class="card"><b>${esc(c.client_name)}</b> · ${esc(c.client_phone)} · ${c.attendant_name ? 'Atiende: ' + esc(c.attendant_name) : 'Sin atender'}
       ${c.messages.map((m) => `<div><b>${esc(m.sender_name)}:</b> ${esc(m.body)}</div>`).join('')}
-      <div class="row"><input id="staff-reply-${c.id}" placeholder="Responder…"><button class="ghost" onclick="staffReply(${c.id})">Enviar</button></div></div>`).join('');
+      <div class="row"><input id="staff-reply-${c.id}" placeholder="Responder…"><button class="ghost" onclick="staffReply(${c.id})">Enviar</button>${waButton(c.client_phone, `Hola ${c.client_name}, le escribimos de VeMe Bodega Floral 🌸.`)}</div></div>`).join('');
     const { requests } = await apiStaff('/api/authorization-requests');
     $('#worker-requests').innerHTML = `<h3>Mis solicitudes</h3>` + requests.map((r) => `<div>${esc(r.type)} · pedido #${r.order_id} · ${esc(r.status)}</div>`).join('');
   } catch (e) { $('#worker-schedule').innerHTML = '<p>' + esc(e.message) + '</p>'; }
