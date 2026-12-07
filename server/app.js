@@ -327,6 +327,20 @@ app.get('/api/orders/mine', A.requireClient, asyncH(async (req, res) => {
 // a shared "Cliente externo" row; the real client name travels in
 // requester_name / recipient_name, the origin in orders.channel, and who
 // registered it in orders.registered_by.
+// Fila compartida "Cliente externo" para los pedidos manuales (no necesitan
+// cuenta de cliente): se crea una sola vez y se reutiliza.
+async function getExternalClientId() {
+  let ext = await pool.query("SELECT id FROM clients WHERE phone = '0000000000'");
+  if (!ext.rows[0]) {
+    const ins = await pool.query(
+      "INSERT INTO clients (name, phone, password_hash, shop_name) VALUES ('Cliente externo', '0000000000', $1, '') ON CONFLICT (phone) DO NOTHING RETURNING id",
+      [await A.hashPassword(A.newToken())]
+    );
+    ext = ins.rows.length ? ins : await pool.query("SELECT id FROM clients WHERE phone = '0000000000'");
+  }
+  return ext.rows[0].id;
+}
+
 async function insertManualOrder(b, registeredBy) {
   const clientName = (b.clientName || '').trim();
   const description = (b.product || b.description || '').trim();
@@ -340,19 +354,12 @@ async function insertManualOrder(b, registeredBy) {
   const deliveryDatetime = b.deliveryDatetime
     || (b.deliveryDate && b.deliveryTime ? `${b.deliveryDate}T${b.deliveryTime}` : null);
 
-  let ext = await pool.query("SELECT id FROM clients WHERE phone = '0000000000'");
-  if (!ext.rows[0]) {
-    const ins = await pool.query(
-      "INSERT INTO clients (name, phone, password_hash, shop_name) VALUES ('Cliente externo', '0000000000', $1, '') ON CONFLICT (phone) DO NOTHING RETURNING id",
-      [await A.hashPassword(A.newToken())]
-    );
-    ext = ins.rows.length ? ins : await pool.query("SELECT id FROM clients WHERE phone = '0000000000'");
-  }
+  const externalClientId = await getExternalClientId();
   const { rows } = await pool.query(
     `INSERT INTO orders (client_id, kind, status, channel, description, delivery_date,
      delivery_datetime, recipient_name, requester_name, notes, delivered_at, delivered_by, registered_by, delivery_tz_fixed)
      VALUES ($1,'menudeo',$2,$3,$4,$5,($6::timestamp AT TIME ZONE 'America/Mexico_City'),$7,$8,$9,$10,$11,$12,TRUE) RETURNING *`,
-    [ext.rows[0].id, status, channel, description, b.deliveryDate || null, deliveryDatetime,
+    [externalClientId, status, channel, description, b.deliveryDate || null, deliveryDatetime,
      clientName, clientName,
      (b.notes || '').trim(), status === 'entregado' ? new Date() : null,
      status === 'entregado' ? registeredBy : null, registeredBy]
@@ -383,6 +390,65 @@ function manualOrderInputError(b) {
   return null;
 }
 
+// ---------- pedidos manuales de mayoreo ----------
+// Igual que el manual de menudeo pero con una LISTA de flores (nombre,
+// cantidad, unidad), como el formulario de mayoreo de los clientes. Los
+// renglones quedan con precio por confirmar: no se crean note_lines, el
+// dueño pone los precios en la nota como con cualquier pedido mayoreo.
+// NO se aplican las reglas de días de semana (el miércoles sí se puede
+// registrar a mano): esas reglas son solo para clientes que piden solos.
+const MAYOREO_UNITS = ['paquete', 'manojo', 'docena', 'caja', 'ramo', 'tallo'];
+
+function parseManualMayoreoItems(b) {
+  const raw = Array.isArray(b.items) ? b.items : [];
+  const items = [];
+  for (const it of raw) {
+    const name = (it.name || '').trim();
+    const qty = Number(it.qty);
+    const unitLabel = (it.unitLabel || 'paquete').trim();
+    if (!name) return { error: 'Cada renglón necesita el nombre de la flor' };
+    if (!Number.isFinite(qty) || qty <= 0) return { error: `Cantidad no válida para ${name}` };
+    if (!MAYOREO_UNITS.includes(unitLabel)) return { error: `Unidad no válida para ${name}` };
+    items.push({ name, qty, unitLabel });
+  }
+  if (!items.length) return { error: 'Agrega al menos una flor' };
+  return { items };
+}
+
+function manualMayoreoInputError(b) {
+  if (!(b.clientName || '').trim()) return 'El nombre del cliente o florería es obligatorio';
+  if (b.deliveryDate && !/^\d{4}-\d{2}-\d{2}$/.test(b.deliveryDate)) return 'La fecha de entrega no es válida';
+  return parseManualMayoreoItems(b).error || null;
+}
+
+async function insertManualMayoreoOrder(b, registeredBy) {
+  const clientName = (b.clientName || '').trim();
+  const channel = (b.channel || '').trim();
+  const { items } = parseManualMayoreoItems(b);
+  const status = b.status === 'entregado' ? 'entregado' : 'nuevo';
+  // Resumen de la lista, para que el pedido se entienda en Pedidos y en
+  // las notificaciones aunque aún no tenga nota con precios.
+  const description = items.map((i) => `${i.qty} ${i.name} (${i.unitLabel})`).join(' · ');
+  const externalClientId = await getExternalClientId();
+  const { rows } = await pool.query(
+    `INSERT INTO orders (client_id, kind, status, channel, description, delivery_date,
+     delivery_datetime, recipient_name, requester_name, notes, delivered_at, delivered_by, registered_by, delivery_tz_fixed)
+     VALUES ($1,'mayoreo',$2,$3,$4,$5,NULL,$6,$7,$8,$9,$10,$11,TRUE) RETURNING *`,
+    [externalClientId, status, channel, description, b.deliveryDate || null,
+     clientName, clientName, (b.notes || '').trim(),
+     status === 'entregado' ? new Date() : null,
+     status === 'entregado' ? registeredBy : null, registeredBy]
+  );
+  const order = rows[0];
+  for (const it of items) {
+    await pool.query(
+      'INSERT INTO order_items (order_id, flower_id, label, qty, unit_label) VALUES ($1,NULL,$2,$3,$4)',
+      [order.id, it.name, it.qty, it.unitLabel]
+    );
+  }
+  return orderWithDetails(order.id);
+}
+
 // Owner registers a manual order (Bodega → Pedidos). Same behavior as before.
 app.post('/api/orders/manual', A.requireOwner, asyncH(async (req, res) => {
   const err = manualOrderInputError(req.body || {});
@@ -400,6 +466,28 @@ app.post('/api/orders/manual-staff', A.requireWorkerOrOwner, asyncH(async (req, 
   const order = await insertManualOrder(req.body || {}, req.staffName || 'Personal');
   if (req.worker) {
     await notifyOwner('pedido_manual', `Pedido manual registrado por ${req.staffName}`,
+      `#${order.id} · ${order.description} · ${order.requester_name || ''} · ${order.channel || ''}`, order.id);
+  }
+  res.json({ order });
+}));
+
+// Owner registers a manual mayoreo order (Bodega → Pedidos, botón
+// "Agregar pedido para mayoreo"). Sin reglas de días de semana: el dueño
+// puede registrar mayoreo cualquier día, incluido el miércoles.
+app.post('/api/orders/manual-mayoreo', A.requireOwner, asyncH(async (req, res) => {
+  const err = manualMayoreoInputError(req.body || {});
+  if (err) return res.status(400).json({ error: err });
+  res.json({ order: await insertManualMayoreoOrder(req.body || {}, 'VeMe (dueño)') });
+}));
+
+// Staff registers a manual mayoreo order (Personal panel). El dueño recibe
+// una notificación, como con el manual de menudeo de staff.
+app.post('/api/orders/manual-mayoreo-staff', A.requireWorkerOrOwner, asyncH(async (req, res) => {
+  const err = manualMayoreoInputError(req.body || {});
+  if (err) return res.status(400).json({ error: err });
+  const order = await insertManualMayoreoOrder(req.body || {}, req.staffName || 'Personal');
+  if (req.worker) {
+    await notifyOwner('pedido_manual_mayoreo', `Pedido manual de mayoreo registrado por ${req.staffName}`,
       `#${order.id} · ${order.description} · ${order.requester_name || ''} · ${order.channel || ''}`, order.id);
   }
   res.json({ order });
