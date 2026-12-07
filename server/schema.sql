@@ -111,6 +111,10 @@ CREATE TABLE IF NOT EXISTS orders (
 -- Canal de origen del pedido (solo pedidos manuales lo llevan).
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS channel TEXT NOT NULL DEFAULT '';
 
+-- Teléfono del cliente para pedidos manuales (los pedidos de la página usan
+-- el teléfono de la cuenta del cliente). Sirve para el botón de WhatsApp.
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS client_phone TEXT NOT NULL DEFAULT '';
+
 -- Quién registró el pedido manual: 'VeMe (dueño)' o el nombre del personal.
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS registered_by TEXT NOT NULL DEFAULT '';
 
