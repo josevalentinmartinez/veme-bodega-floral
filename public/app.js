@@ -672,7 +672,7 @@ async function renderOwnerView(view) {
       // y el resto del panel (incluido el formulario manual) sigue apareciendo.
       const renderCard = (o) => { try {
         const who = o.channel ? (o.requester_name || o.client?.name || '') : (o.client?.shop_name || o.client?.name || '');
-        const chip = o.channel ? ` · <span class="chip">Manual · ${esc(o.channel)}</span>` : '';
+        const chip = o.channel ? ` · <span class="chip">${o.kind === 'mayoreo' ? 'Manual mayoreo' : 'Manual'} · ${esc(o.channel)}</span>` : '';
         return `<div class="card"><b>#${o.id}</b> · ${kindLabel(o.kind)} · ${esc(o.status)}${chip}${fmtTime(o.delivery_datetime) ? ` · <span class="chip">⏰ ${esc(fmtTime(o.delivery_datetime))}</span>` : ''} · ${esc(who)} · ${esc(o.client?.phone || '')}
         <div class="muted">${o.items.map((i) => `${fmtQty(i.qty)} ${esc(i.label)}`).join(' · ') || esc(o.description || '')}</div>
         <div class="muted">Entrega: ${fmtDateTime(o.delivery_datetime || o.delivery_date)} · ${esc(o.delivery_address || '')} · Recibe: ${esc(o.recipient_name || '')}</div>
@@ -725,6 +725,19 @@ async function renderOwnerView(view) {
         <select id="mo-status" style="max-width:160px"><option value="nuevo">Pendiente</option><option value="entregado">Entregado</option></select></div>
         <div class="row"><input id="mo-notes" placeholder="Notas (opcional)" style="flex:1;min-width:220px"></div>
         <div class="row"><button class="primary" onclick="submitManualOrder()">Registrar pedido</button></div>
+        <div class="row"><button class="ghost" onclick="toggleManualMayoreo()">Agregar pedido para mayoreo</button></div>
+        <div id="mo-mayoreo-form" style="display:none">
+        <h4>Pedido manual de mayoreo</h4>
+        <p class="muted">Para pedidos de mayoreo que llegan fuera de la página (Messenger, WhatsApp, tienda). Las flores quedan con precio por confirmar: el dueño pone los precios en la nota, como con los pedidos de mayoreo de la página.</p>
+        <div class="row"><input id="mmo-client" placeholder="Cliente / florería (ej. Florería Rosas)" style="max-width:220px">
+        <select id="mmo-channel" style="max-width:160px"><option>Messenger</option><option>WhatsApp</option><option>Tienda</option><option>Otro</option></select></div>
+        <div id="mmo-rows"></div>
+        <div class="row"><button class="ghost" onclick="addManualMayoreoRow('mmo')">+ Agregar flor</button></div>
+        <div class="row"><input id="mmo-date" type="date" style="max-width:180px" title="Fecha de entrega (opcional)">
+        <select id="mmo-status" style="max-width:160px"><option value="nuevo">Pendiente</option><option value="entregado">Entregado</option></select></div>
+        <div class="row"><input id="mmo-notes" placeholder="Notas (opcional)" style="flex:1;min-width:220px"></div>
+        <div class="row"><button class="primary" onclick="submitManualMayoreoOrder()">Registrar pedido de mayoreo</button></div>
+        <div id="mmo-msg" class="muted"></div></div>
         <div id="mo-msg" class="muted"></div></div>
         <h3>Mayoreo · Tengo Florería</h3>${mayHtml}<h3>Menudeo y arreglos</h3>${menHtml}`;
       const calcMoTotal = () => { const t = document.getElementById('mo-total'); if (t) t.value = ((Number($('#mo-ramo').value) || 0) + (Number($('#mo-delivery').value) || 0)).toFixed(2); };
@@ -878,6 +891,77 @@ window.submitStaffManualOrder = async () => {
     loadWorkerPanel();
   } catch (e) { if (msg) msg.textContent = e.message; else alert(e.message); }
 };
+// ---------- pedidos manuales de mayoreo ----------
+// El formulario no está siempre visible: en la zona de pedidos manuales
+// (dueño y personal) solo hay un botón "Agregar pedido para mayoreo" que
+// lo muestra. Los renglones son iguales que los del formulario de mayoreo
+// de los clientes (flor, cantidad, unidad, con sugerencias del catálogo).
+function manualMayoreoRowHtml() {
+  return `<input class="mm-name" list="flower-suggestions" placeholder="Flor" style="max-width:200px">
+    <input class="mm-qty" type="number" min="1" value="1" style="max-width:90px">
+    <select class="mm-unit" style="max-width:130px"><option value="paquete">paquete(s)</option><option value="manojo">manojo(s)</option><option value="docena">docena(s)</option><option value="caja">caja(s)</option><option value="ramo">ramo(s)</option><option value="tallo">tallo(s)</option></select>
+    <button class="ghost" onclick="this.parentElement.remove()">✕</button>`;
+}
+window.addManualMayoreoRow = (prefix) => {
+  const div = document.createElement('div');
+  div.className = 'row mm-row';
+  div.innerHTML = manualMayoreoRowHtml();
+  document.getElementById(prefix + '-rows').appendChild(div);
+};
+function toggleManualMayoreoForm(formId, prefix) {
+  const f = document.getElementById(formId);
+  if (!f) return;
+  const show = f.style.display === 'none';
+  f.style.display = show ? '' : 'none';
+  if (show && !f.querySelector('.mm-row')) { for (let i = 0; i < 3; i++) addManualMayoreoRow(prefix); }
+}
+window.toggleManualMayoreo = () => toggleManualMayoreoForm('mo-mayoreo-form', 'mmo');
+window.toggleStaffManualMayoreo = () => toggleManualMayoreoForm('smo-mayoreo-form', 'smmo');
+function collectManualMayoreoItems(prefix) {
+  return [...document.querySelectorAll('#' + prefix + '-rows .mm-row')].map((r) => ({
+    name: r.querySelector('.mm-name').value.trim(),
+    qty: Number(r.querySelector('.mm-qty').value) || 0,
+    unitLabel: r.querySelector('.mm-unit').value,
+  })).filter((i) => i.name);
+}
+window.submitManualMayoreoOrder = async () => {
+  const msg = document.getElementById('mmo-msg');
+  try {
+    const items = collectManualMayoreoItems('mmo');
+    const body = {
+      clientName: $('#mmo-client').value.trim(),
+      channel: $('#mmo-channel').value,
+      items,
+      deliveryDate: $('#mmo-date').value || null,
+      status: $('#mmo-status').value,
+      notes: $('#mmo-notes').value.trim(),
+    };
+    if (!body.clientName) { if (msg) msg.textContent = 'Escribe el cliente o florería.'; return; }
+    if (!items.length) { if (msg) msg.textContent = 'Agrega al menos una flor.'; return; }
+    const r = await apiOwner('/api/orders/manual-mayoreo', { body });
+    alert(`Pedido manual de mayoreo #${r.order.id} registrado.`);
+    renderOwnerView('pedidos');
+  } catch (e) { if (msg) msg.textContent = e.message; else alert(e.message); }
+};
+window.submitStaffManualMayoreoOrder = async () => {
+  const msg = document.getElementById('smmo-msg');
+  try {
+    const items = collectManualMayoreoItems('smmo');
+    const body = {
+      clientName: $('#smmo-client').value.trim(),
+      channel: $('#smmo-channel').value,
+      items,
+      deliveryDate: $('#smmo-date').value || null,
+      status: $('#smmo-status').value,
+      notes: $('#smmo-notes').value.trim(),
+    };
+    if (!body.clientName) { if (msg) msg.textContent = 'Escribe el cliente o florería.'; return; }
+    if (!items.length) { if (msg) msg.textContent = 'Agrega al menos una flor.'; return; }
+    const r = await apiStaff('/api/orders/manual-mayoreo-staff', { body });
+    alert(`Pedido manual de mayoreo #${r.order.id} registrado.`);
+    loadWorkerPanel();
+  } catch (e) { if (msg) msg.textContent = e.message; else alert(e.message); }
+};
 window.editNota = async (id) => {
   const box = document.getElementById('nota-edit-' + id);
   box.innerHTML = `<textarea id="nota-lines-${id}" rows="3" placeholder="Una línea por renglón: cantidad, flor, precio — ej. 50, Rosas, 9"></textarea>
@@ -997,6 +1081,19 @@ async function loadWorkerPanel() {
       <select id="smo-status" style="max-width:160px"><option value="nuevo">Pendiente</option><option value="entregado">Entregado</option></select></div>
       <div class="row"><input id="smo-notes" placeholder="Notas (opcional)" style="flex:1;min-width:220px"></div>
       <div class="row"><button class="primary" onclick="submitStaffManualOrder()">Registrar pedido</button></div>
+      <div class="row"><button class="ghost" onclick="toggleStaffManualMayoreo()">Agregar pedido para mayoreo</button></div>
+      <div id="smo-mayoreo-form" style="display:none">
+      <h4>Pedido manual de mayoreo</h4>
+      <p class="muted">Para pedidos de mayoreo que llegan fuera de la página (Messenger, WhatsApp, tienda). Las flores quedan con precio por confirmar: el dueño pone los precios en la nota, como con los pedidos de mayoreo de la página.</p>
+      <div class="row"><input id="smmo-client" placeholder="Cliente / florería (ej. Florería Rosas)" style="max-width:220px">
+      <select id="smmo-channel" style="max-width:160px"><option>Messenger</option><option>WhatsApp</option><option>Tienda</option><option>Otro</option></select></div>
+      <div id="smmo-rows"></div>
+      <div class="row"><button class="ghost" onclick="addManualMayoreoRow('smmo')">+ Agregar flor</button></div>
+      <div class="row"><input id="smmo-date" type="date" style="max-width:180px" title="Fecha de entrega (opcional)">
+      <select id="smmo-status" style="max-width:160px"><option value="nuevo">Pendiente</option><option value="entregado">Entregado</option></select></div>
+      <div class="row"><input id="smmo-notes" placeholder="Notas (opcional)" style="flex:1;min-width:220px"></div>
+      <div class="row"><button class="primary" onclick="submitStaffManualMayoreoOrder()">Registrar pedido de mayoreo</button></div>
+      <div id="smmo-msg" class="muted"></div></div>
       <div id="smo-msg" class="muted"></div></div>
       <h3>Pedidos del día</h3>` + (delayedBlocked ? '<div class="warn">Tienes un pedido atrasado: no puedes seleccionar otro hasta entregarlo o cancelarlo con autorización.</div>' : '') +
       Object.entries(groups).map(([day, list]) => {
@@ -1009,7 +1106,7 @@ async function loadWorkerPanel() {
           if (b === 'Sin hora') return -1;
           return a.localeCompare(b);
         });
-        return `<div class="day-group"><h3>${esc(day)}</h3>` + hourKeys.map((h) => `<h4 class="hour-group">⏰ ${esc(h)}</h4>` + hours[h].map((o) => `<div class="card"><b>#${o.id}</b> · ${kindLabel(o.kind)} · ${esc(o.status)}${o.channel ? ` · <span class="chip">Manual · ${esc(o.channel)}</span>` : ''}${fmtTime(o.delivery_datetime) ? ` · <span class="chip">⏰ ${esc(fmtTime(o.delivery_datetime))}</span>` : ''} · ${esc(o.clientName)} · ${esc(o.clientPhone || '')}
+        return `<div class="day-group"><h3>${esc(day)}</h3>` + hourKeys.map((h) => `<h4 class="hour-group">⏰ ${esc(h)}</h4>` + hours[h].map((o) => `<div class="card"><b>#${o.id}</b> · ${kindLabel(o.kind)} · ${esc(o.status)}${o.channel ? ` · <span class="chip">${o.kind === 'mayoreo' ? 'Manual mayoreo' : 'Manual'} · ${esc(o.channel)}</span>` : ''}${fmtTime(o.delivery_datetime) ? ` · <span class="chip">⏰ ${esc(fmtTime(o.delivery_datetime))}</span>` : ''} · ${esc(o.clientName)} · ${esc(o.clientPhone || '')}
       <span class="countdown">${esc(countdownText(o))}</span>
       <div class="muted">${o.items.map((i) => `${fmtQty(i.qty)} ${esc(i.label)}`).join(' · ') || esc(o.description || '')}</div>
       <div class="muted">Entrega: ${fmtDateTime(o.delivery_datetime || o.delivery_date)} · ${esc(o.delivery_address || '')} · Recibe: ${esc(o.recipient_name || '')}</div>
