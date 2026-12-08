@@ -1027,11 +1027,22 @@ async function renderOwnerView(view) {
       box.innerHTML = `<div class="row"><h3 style="margin:0">Lista de compra</h3><button class="ghost" onclick="printLista()">🖨️ Imprimir</button></div><table><tr><th>Flor</th><th>Cantidad</th><th>Pedidos</th></tr>
         ${l.items.map((i) => `<tr><td>${esc(i.label)}</td><td>${fmtQty(i.qty)} ${esc(i.unit_label)}</td><td>${i.orders}</td></tr>`).join('')}</table>
         <h3>Flores de VeMe</h3>${l.vemeItems.map((i) => `<div>${fmtQty(i.qty)} ${esc(i.flower_name)} (${esc(i.unit_label)}) <button class="ghost" onclick="delVemeItem(${i.id})">Quitar</button></div>`).join('')}
-        <div class="row"><input id="veme-name" placeholder="Flor" style="max-width:180px"><input id="veme-qty" type="number" value="1" style="max-width:90px"><button class="ghost" id="btn-add-veme">Agregar flor de VeMe</button></div>
+        <div><textarea id="veme-list" rows="3" placeholder="6 mini gerberas&#10;10 rosas" style="width:100%;box-sizing:border-box"></textarea></div>
+        <div class="row"><button class="ghost" id="btn-add-veme">Agregar flor de VeMe</button></div>
         <div class="row"><button class="ghost" id="lista-catalog-btn" type="button" onclick="toggleListaCatalog()">🌸 Ver catálogo</button></div>
         <div id="lista-catalog" style="display:none"></div>`;
       $('#btn-add-veme').onclick = async () => {
-        await apiOwner('/api/purchase-list/owner-item', { body: { flowerName: $('#veme-name').value, qty: Number($('#veme-qty').value) } });
+        // La lista se escribe renglón por renglón: "6 mini gerberas",
+        // "10 rosas". Cada renglón se agrega a Flores de VeMe y se suma
+        // con lo que ya hay (el servidor suma si la flor ya existe).
+        const lines = $('#veme-list').value.split('\n').map((s) => s.trim()).filter(Boolean);
+        for (const line of lines) {
+          if (/^\d+$/.test(line)) continue;
+          const m = line.match(/^(\d+)\s*[x×\-–•]?\s*(.+)$/);
+          const item = m ? { flowerName: m[2].trim(), qty: Number(m[1]) } : { flowerName: line, qty: 1 };
+          if (!item.flowerName) continue;
+          await apiOwner('/api/purchase-list/owner-item', { body: item });
+        }
         renderOwnerView('lista');
       };
       if (listaCatalogOpen) { const lb = $('#lista-catalog'); if (lb) { lb.style.display = ''; const lbtn = $('#lista-catalog-btn'); if (lbtn) lbtn.textContent = '🌸 Ocultar catálogo'; renderListaCatalog(); } }
