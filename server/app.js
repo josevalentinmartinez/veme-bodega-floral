@@ -707,7 +707,18 @@ async function computePurchaseList() {
      GROUP BY oi.label, oi.unit_label ORDER BY oi.label`
   );
   const veme = await pool.query('SELECT * FROM owner_purchase_items ORDER BY id');
-  return { items: rows, vemeItems: veme.rows };
+  // Las flores de VeMe se suman en la misma tabla con las de los pedidos:
+  // una sola fila por flor (mismo nombre sin importar mayúsculas/acentos
+  // y misma unidad), con la cantidad total. Nada queda aparte.
+  const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  const merged = rows.map((r) => ({ label: r.label, unit_label: r.unit_label, qty: Number(r.qty), orders: Number(r.orders) }));
+  for (const v of veme.rows) {
+    const hit = merged.find((m) => norm(m.label) === norm(v.flower_name) && (m.unit_label || 'paquete') === (v.unit_label || 'paquete'));
+    if (hit) hit.qty += Number(v.qty);
+    else merged.push({ label: v.flower_name, unit_label: v.unit_label || 'paquete', qty: Number(v.qty), orders: 0 });
+  }
+  merged.sort((a, b) => a.label.localeCompare(b.label, 'es'));
+  return { items: merged, vemeItems: veme.rows };
 }
 app.get('/api/purchase-list', A.requireOwner, asyncH(async (req, res) => res.json(await computePurchaseList())));
 
