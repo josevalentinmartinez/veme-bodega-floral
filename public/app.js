@@ -33,6 +33,9 @@ const apiOwner = async (path, opts = {}) => {
   return data;
 };
 const $ = (s) => document.querySelector(s);
+// Pedidos ya cargados por su id, para abrir el formulario de edición sin
+// volver a pedirlos al servidor.
+const orderById = {};
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (n) => (n == null ? 'Por confirmar' : '$' + Number(n).toFixed(2));
 const fmtQty = (v) => { const n = Number(v); if (!Number.isFinite(n)) return String(v ?? ''); return Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100); };
@@ -770,6 +773,7 @@ async function renderOwnerView(view) {
       // para que no rompa el filtrado ni el agrupado de abajo.
       const { orders: rawOrders } = await apiOwner('/api/orders');
       const orders = (rawOrders || []).filter((o) => o && typeof o === 'object');
+      orders.forEach((o) => { orderById[o.id] = o; });
       const may = orders.filter((o) => o.kind === 'mayoreo');
       const men = orders.filter((o) => o.kind !== 'mayoreo');
       // Una tarjeta por pedido, con red de seguridad: si UN pedido trae datos
@@ -787,8 +791,9 @@ async function renderOwnerView(view) {
         ${o.channel && o.registered_by ? `<div class="muted">Registrado por: ${esc(o.registered_by)}</div>` : ''}
         <div class="row"><select id="st-${o.id}">${['nuevo', 'confirmado', 'en_preparacion', 'listo', 'entregado', 'cancelado'].map((s) => `<option ${s === o.status ? 'selected' : ''}>${s}</option>`).join('')}</select>
         <button class="ghost" onclick="setStatus(${o.id})">Cambiar estatus</button>
-        <button class="ghost" onclick="editNota(${o.id})">Nota / precios</button>${waButton(o.clientPhone || o.client?.phone, waOrderText(o, who))}</div>
-        <div id="nota-edit-${o.id}"></div></div>`;
+        <button class="ghost" onclick="editNota(${o.id})">Nota / precios</button>${waButton(o.clientPhone || o.client?.phone, waOrderText(o, who))}${o.editable ? ` <button class="ghost" onclick="editManualOrder(${o.id},'own')">Editar</button>` : ''}</div>
+        <div id="nota-edit-${o.id}"></div>
+        <div id="edit-own-${o.id}"></div></div>`;
       } catch (e) { console.error('No se pudo mostrar el pedido #' + (o && o.id), e); return `<div class="card"><b>#${o && o.id}</b> · No se pudo mostrar este pedido.</div>`; } };
       const renderList = (list) => list.map(renderCard).join('') || '<p class="muted">Sin pedidos.</p>';
       // Menudeo y arreglos, organizados por día y dentro de cada día por hora
@@ -1005,10 +1010,16 @@ window.submitStaffManualOrder = async () => {
 // (dueño y personal) solo hay un botón "Agregar pedido para mayoreo" que
 // lo muestra. Los renglones son iguales que los del formulario de mayoreo
 // de los clientes (flor, cantidad, unidad, con sugerencias del catálogo).
-function manualMayoreoRowHtml() {
-  return `<input class="mm-name" list="flower-suggestions" placeholder="Flor" style="max-width:200px">
-    <input class="mm-qty" type="number" min="1" value="1" style="max-width:90px">
-    <select class="mm-unit" style="max-width:130px"><option value="paquete">paquete(s)</option><option value="manojo">manojo(s)</option><option value="docena">docena(s)</option><option value="caja">caja(s)</option><option value="ramo">ramo(s)</option><option value="tallo">tallo(s)</option></select>
+const MM_UNITS = ['paquete', 'manojo', 'docena', 'caja', 'ramo', 'tallo'];
+function manualMayoreoRowHtml(it) {
+  // Sin `it` es un renglón vacío nuevo; con `it` viene ya lleno (al editar
+  // un pedido manual de mayoreo, `it` es un renglón de order_items).
+  const name = it ? (it.name || it.label || '') : '';
+  const qty = it ? (it.qty ?? 1) : 1;
+  const unit = it ? (it.unitLabel || it.unit_label || 'paquete') : 'paquete';
+  return `<input class="mm-name" list="flower-suggestions" placeholder="Flor" style="max-width:200px" value="${esc(name)}">
+    <input class="mm-qty" type="number" min="1" value="${esc(qty)}" style="max-width:90px">
+    <select class="mm-unit" style="max-width:130px">${MM_UNITS.map((u) => `<option value="${u}"${u === unit ? ' selected' : ''}>${u}(s)</option>`).join('')}</select>
     <button class="ghost" onclick="this.parentElement.remove()">✕</button>`;
 }
 window.addManualMayoreoRow = (prefix) => {
@@ -1071,6 +1082,97 @@ window.submitStaffManualMayoreoOrder = async () => {
     const r = await apiStaff('/api/orders/manual-mayoreo-staff', { body });
     alert(`Pedido manual de mayoreo #${r.order.id} registrado.`);
     loadWorkerPanel();
+  } catch (e) { if (msg) msg.textContent = e.message; else alert(e.message); }
+};
+// ---------- edición de pedidos manuales (solo 3 horas) ----------
+// El botón "Editar" solo aparece en pedidos manuales dentro de las 3 horas
+// desde su registro (o.editable, que calcula el servidor). El formulario es
+// el mismo del registro manual, ya lleno con los datos del pedido; al
+// guardar se actualiza el pedido y se vuelve a pintar el panel.
+const EDIT_STATUSES = ['nuevo', 'confirmado', 'en_preparacion', 'listo', 'entregado', 'cancelado'];
+function manualEditStatusOptions(current) {
+  return EDIT_STATUSES.map((s) => `<option value="${s}"${s === current ? ' selected' : ''}>${s}</option>`).join('');
+}
+function manualEditFormHtml(o, prefix, where) {
+  const channelOpts = ['Messenger', 'WhatsApp', 'Tienda', 'Otro'].map((c) => `<option${c === o.channel ? ' selected' : ''}>${c}</option>`).join('');
+  const who = o.requester_name || o.clientName || o.client?.name || '';
+  const head = `<h4>Editar pedido manual #${o.id}</h4>
+    <p class="muted">Solo se puede editar dentro de las 3 horas después de registrarlo.</p>
+    <div class="row"><input id="${prefix}-client" value="${esc(who)}" placeholder="Cliente" style="max-width:220px">
+    <input id="${prefix}-phone" type="tel" value="${esc(o.client_phone || '')}" placeholder="Teléfono / WhatsApp (opcional)" style="max-width:190px">
+    <select id="${prefix}-channel" style="max-width:160px">${channelOpts}</select></div>`;
+  const foot = `<div class="row"><button class="primary" onclick="saveManualEdit(${o.id},'${o.kind === 'mayoreo' ? 'mayoreo' : 'menudeo'}','${prefix}')">Guardar cambios</button>
+    <button class="ghost" onclick="document.getElementById('edit-${where}-${o.id}').innerHTML=''">Cancelar</button></div>
+    <div id="${prefix}-msg" class="muted"></div>`;
+  if (o.kind !== 'mayoreo') {
+    const ramo = (o.noteLines || []).find((l) => l.label !== 'Envío a domicilio');
+    const envio = (o.noteLines || []).find((l) => l.label === 'Envío a domicilio');
+    return head + `
+    <div class="row"><input id="${prefix}-product" value="${esc(o.description || '')}" placeholder="Producto / descripción" style="flex:1;min-width:220px"></div>
+    <div class="row"><input id="${prefix}-ramo" type="number" min="0" step="0.01" placeholder="Precio del ramo ($)" value="${ramo ? ramo.unit_price : ''}" style="max-width:170px">
+    <input id="${prefix}-delivery" type="number" min="0" step="0.01" placeholder="Costo de envío ($)" value="${envio ? envio.unit_price : 0}" style="max-width:170px"></div>
+    <div class="row"><input id="${prefix}-date" type="date" value="${esc(o.delivery_date || '')}" style="max-width:180px">
+    <input id="${prefix}-time" type="time" value="${esc(fmtTime(o.delivery_datetime))}" style="max-width:140px" title="Hora de entrega (opcional)">
+    <select id="${prefix}-status" style="max-width:160px">${manualEditStatusOptions(o.status)}</select></div>
+    <div class="row"><input id="${prefix}-notes" value="${esc(o.notes || '')}" placeholder="Notas (opcional)" style="flex:1;min-width:220px"></div>
+    ${foot}`;
+  }
+  const rows = (o.items || []).map((it) => `<div class="row mm-row">${manualMayoreoRowHtml(it)}</div>`).join('');
+  return head + `
+    <div id="${prefix}-rows">${rows}</div>
+    <div class="row"><button class="ghost" onclick="addManualMayoreoRow('${prefix}')">+ Agregar flor</button></div>
+    <div class="row"><input id="${prefix}-date" type="date" value="${esc(o.delivery_date || '')}" style="max-width:180px" title="Fecha de entrega (opcional)">
+    <select id="${prefix}-status" style="max-width:160px">${manualEditStatusOptions(o.status)}</select></div>
+    <div class="row"><input id="${prefix}-notes" value="${esc(o.notes || '')}" placeholder="Notas (opcional)" style="flex:1;min-width:220px"></div>
+    ${foot}`;
+}
+window.editManualOrder = (id, where) => {
+  const o = orderById[id];
+  const box = document.getElementById(`edit-${where}-${id}`);
+  if (!o || !box) return;
+  box.innerHTML = manualEditFormHtml(o, `e-${where}-${id}`, where);
+};
+window.saveManualEdit = async (id, kind, prefix) => {
+  const msg = document.getElementById(prefix + '-msg');
+  const isStaff = prefix.startsWith('e-staff-');
+  try {
+    let body;
+    if (kind === 'mayoreo') {
+      const items = collectManualMayoreoItems(prefix);
+      body = {
+        clientName: $(`#${prefix}-client`).value.trim(),
+        clientPhone: ($(`#${prefix}-phone`).value || '').trim(),
+        channel: $(`#${prefix}-channel`).value,
+        items,
+        deliveryDate: $(`#${prefix}-date`).value || null,
+        status: $(`#${prefix}-status`).value,
+        notes: $(`#${prefix}-notes`).value.trim(),
+      };
+      if (!body.clientName) { if (msg) msg.textContent = 'Escribe el cliente o florería.'; return; }
+      if (!items.length) { if (msg) msg.textContent = 'Agrega al menos una flor.'; return; }
+    } else {
+      const eDate = $(`#${prefix}-date`).value || null;
+      const eTime = $(`#${prefix}-time`).value || null;
+      body = {
+        clientName: $(`#${prefix}-client`).value.trim(),
+        clientPhone: ($(`#${prefix}-phone`).value || '').trim(),
+        channel: $(`#${prefix}-channel`).value,
+        product: $(`#${prefix}-product`).value.trim(),
+        ramoAmount: Number($(`#${prefix}-ramo`).value) || 0,
+        deliveryAmount: Number($(`#${prefix}-delivery`).value) || 0,
+        deliveryDate: eDate,
+        deliveryTime: eTime,
+        // La hora solo se guarda si también hay fecha (igual que al registrar).
+        deliveryDatetime: (eDate && eTime) ? `${eDate}T${eTime}` : null,
+        status: $(`#${prefix}-status`).value,
+        notes: $(`#${prefix}-notes`).value.trim(),
+      };
+      if (!body.clientName || !body.product) { if (msg) msg.textContent = 'Escribe el cliente y el producto.'; return; }
+    }
+    const url = `/api/orders/${id}/edit-manual${isStaff ? '-staff' : ''}`;
+    await (isStaff ? apiStaff(url, { body }) : apiOwner(url, { body }));
+    alert('Pedido actualizado.');
+    if (isStaff) loadWorkerPanel(); else renderOwnerView('pedidos');
   } catch (e) { if (msg) msg.textContent = e.message; else alert(e.message); }
 };
 window.editNota = async (id) => {
@@ -1159,6 +1261,7 @@ async function loadWorkerPanel() {
     $('#worker-alerts').innerHTML = notifications.filter((n) => !n.read).map((n) => `<div class="warn"><b>${esc(n.title)}</b><br>${esc(n.body)}</div>`).join('');
     const { orders: rawSchedule, delayedBlocked } = await apiStaff('/api/workers/schedule');
     const orders = (rawSchedule || []).filter((o) => o && typeof o === 'object');
+    orders.forEach((o) => { orderById[o.id] = o; });
     const { conversations } = await apiStaff('/api/conversations/staff');
     const unattended = conversations.filter((c) => c.open && !c.attendant_name).length;
     const dueSoon = orders.filter((o) => o.delivery_datetime && new Date(o.delivery_datetime) - Date.now() <= 60 * 60 * 1000 && new Date(o.delivery_datetime) > Date.now()).length;
@@ -1227,7 +1330,8 @@ async function loadWorkerPanel() {
       <button class="ghost" onclick="workerStatus(${o.id},'en_preparacion')">En preparación</button>
       <button class="ghost" onclick="workerStatus(${o.id},'listo')">Listo</button>
       <button class="ghost" onclick="workerStatus(${o.id},'entregado')">Entregado</button>
-      <button class="ghost" onclick="askAuth(${o.id})">Pedir autorización</button>${waButton(o.clientPhone, waOrderText(o, o.clientName))}</div></div>`).join('')).join('') + '</div>';
+      <button class="ghost" onclick="askAuth(${o.id})">Pedir autorización</button>${waButton(o.clientPhone, waOrderText(o, o.clientName))}${o.editable ? ` <button class="ghost" onclick="editManualOrder(${o.id},'staff')">Editar</button>` : ''}</div>
+      <div id="edit-staff-${o.id}"></div></div>`).join('')).join('') + '</div>';
       }).join('');
     const calcSmoTotal = () => { const t = document.getElementById('smo-total'); const r = document.getElementById('smo-ramo'); const d = document.getElementById('smo-delivery'); if (t) t.value = ((Number(r && r.value) || 0) + (Number(d && d.value) || 0)).toFixed(2); };
     const smoRamo = document.getElementById('smo-ramo'); if (smoRamo) smoRamo.oninput = calcSmoTotal;
