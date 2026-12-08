@@ -63,6 +63,20 @@ function mayoreoInfoFor(d = new Date()) {
   return { today, weekday, weekdayName: MX_WEEKDAYS_ES[weekday], isWednesday, isMonTue, thursdayDate };
 }
 
+// ---------- edición de pedidos manuales (solo 3 horas) ----------
+// Un pedido manual se puede corregir solo dentro de las 3 horas siguientes
+// a su registro: pasado ese plazo ya no se puede editar (el botón tampoco
+// aparece, y el servidor lo vuelve a comprobar, así que no se puede saltar
+// desde el cliente). Solo aplica a pedidos manuales (channel) y activos.
+const MANUAL_EDIT_WINDOW_MS = 3 * 60 * 60 * 1000;
+function manualEditError(o) {
+  if (!o) return 'Pedido no encontrado';
+  if (!o.channel) return 'Solo se pueden editar los pedidos manuales';
+  if (['entregado', 'cancelado', 'devuelto'].includes(o.status)) return 'Este pedido ya no se puede editar';
+  if (!o.created_at || Date.now() - new Date(o.created_at).getTime() > MANUAL_EDIT_WINDOW_MS) return 'Ya pasaron las 3 horas para editar este pedido';
+  return null;
+}
+
 async function orderWithDetails(id) {
   const { rows } = await pool.query('SELECT * FROM orders WHERE id = $1', [id]);
   const o = rows[0];
@@ -87,7 +101,11 @@ async function orderWithDetails(id) {
     const g = await pool.query('SELECT photo_url, title FROM gallery_items WHERE id = $1', [Number(o.ramo_id)]);
     if (g.rows[0]) { ramoPhoto = g.rows[0].photo_url || null; ramoTitle = g.rows[0].title; }
   }
-  return { ...o, delivery_date: deliveryDate, items: items.rows, noteLines: lines.rows, photos: photos.rows, client: client.rows[0] || null, clientPhone, ramoPhoto, ramoTitle };
+  // ¿Se puede editar? Solo manual, activo y dentro de las 3 horas desde
+  // que se registró. El botón de editar se muestra solo cuando esto es true.
+  const editable = !!(o.channel) && !['entregado', 'cancelado', 'devuelto'].includes(o.status)
+    && !!o.created_at && (Date.now() - new Date(o.created_at).getTime() <= MANUAL_EDIT_WINDOW_MS);
+  return { ...o, delivery_date: deliveryDate, items: items.rows, noteLines: lines.rows, photos: photos.rows, client: client.rows[0] || null, clientPhone, editable, ramoPhoto, ramoTitle };
 }
 
 async function notifyOwner(type, title, body, orderId) {
@@ -451,6 +469,116 @@ async function insertManualMayoreoOrder(b, registeredBy) {
   }
   return orderWithDetails(order.id);
 }
+
+// Edita un pedido manual de menudeo ya registrado (mismos campos que el
+// formulario manual). Reemplaza el renglón de order_items y las líneas de
+// la nota con los nuevos valores. La ventana de 3 horas se comprueba antes
+// de llamar a esta función (manualEditError).
+async function updateManualOrder(id, b, editedBy) {
+  const clientName = (b.clientName || '').trim();
+  const description = (b.product || b.description || '').trim();
+  const channel = (b.channel || '').trim();
+  const ramoAmount = Number(b.ramoAmount) || 0;
+  const deliveryAmount = Number(b.deliveryAmount) || 0;
+  // Al editar el estatus se respeta tal cual (nuevo, confirmado, en
+  // preparación, listo, entregado o cancelado); al registrar solo podía ser
+  // nuevo o entregado, por eso aquí la lista es completa.
+  const status = ['nuevo', 'confirmado', 'en_preparacion', 'listo', 'entregado', 'cancelado'].includes(b.status) ? b.status : 'nuevo';
+  const deliveryDatetime = b.deliveryDatetime
+    || (b.deliveryDate && b.deliveryTime ? `${b.deliveryDate}T${b.deliveryTime}` : null);
+  const { rows } = await pool.query(
+    `UPDATE orders SET channel=$2, description=$3, delivery_date=$4,
+     delivery_datetime=($5::timestamp AT TIME ZONE 'America/Mexico_City'),
+     recipient_name=$6, requester_name=$6, notes=$7, status=$8, client_phone=$9,
+     delivered_at = CASE WHEN $8='entregado' THEN COALESCE(delivered_at, now()) ELSE NULL END,
+     delivered_by = CASE WHEN $8='entregado' THEN COALESCE(delivered_by, $10) ELSE NULL END
+     WHERE id=$1 RETURNING *`,
+    [id, channel, description, b.deliveryDate || null, deliveryDatetime, clientName,
+     (b.notes || '').trim(), status, (b.clientPhone || '').trim(), editedBy]
+  );
+  const order = rows[0];
+  await pool.query('DELETE FROM order_items WHERE order_id = $1', [id]);
+  await pool.query(
+    'INSERT INTO order_items (order_id, flower_id, label, qty, unit_label) VALUES ($1,NULL,$2,1,$3)',
+    [id, description, 'ramo']
+  );
+  await pool.query('DELETE FROM note_lines WHERE order_id = $1', [id]);
+  if (ramoAmount > 0) {
+    await pool.query('INSERT INTO note_lines (order_id, label, qty, unit_price) VALUES ($1,$2,1,$3)',
+      [id, description, ramoAmount]);
+  }
+  if (deliveryAmount > 0) {
+    await pool.query("INSERT INTO note_lines (order_id, label, qty, unit_price) VALUES ($1,'Envío a domicilio',1,$2)",
+      [id, deliveryAmount]);
+  }
+  return orderWithDetails(order.id);
+}
+
+// Edita un pedido manual de mayoreo ya registrado: mismos campos que el
+// formulario (cliente, teléfono, canal, lista de flores, fecha, estatus,
+// notas). Reemplaza los renglones de flores y el resumen de la descripción.
+async function updateManualMayoreoOrder(id, b, editedBy) {
+  const clientName = (b.clientName || '').trim();
+  const channel = (b.channel || '').trim();
+  const { items } = parseManualMayoreoItems(b);
+  // Al editar el estatus se respeta tal cual (ver updateManualOrder).
+  const status = ['nuevo', 'confirmado', 'en_preparacion', 'listo', 'entregado', 'cancelado'].includes(b.status) ? b.status : 'nuevo';
+  const description = items.map((i) => `${i.qty} ${i.name} (${i.unitLabel})`).join(' · ');
+  const { rows } = await pool.query(
+    `UPDATE orders SET channel=$2, description=$3, delivery_date=$4,
+     recipient_name=$5, requester_name=$5, notes=$6, status=$7, client_phone=$8,
+     delivered_at = CASE WHEN $7='entregado' THEN COALESCE(delivered_at, now()) ELSE NULL END,
+     delivered_by = CASE WHEN $7='entregado' THEN COALESCE(delivered_by, $9) ELSE NULL END
+     WHERE id=$1 RETURNING *`,
+    [id, channel, description, b.deliveryDate || null, clientName,
+     (b.notes || '').trim(), status, (b.clientPhone || '').trim(), editedBy]
+  );
+  const order = rows[0];
+  await pool.query('DELETE FROM order_items WHERE order_id = $1', [id]);
+  for (const it of items) {
+    await pool.query(
+      'INSERT INTO order_items (order_id, flower_id, label, qty, unit_label) VALUES ($1,NULL,$2,$3,$4)',
+      [id, it.name, it.qty, it.unitLabel]
+    );
+  }
+  return orderWithDetails(order.id);
+}
+
+// ---------- edición de pedidos manuales (endpoints) ----------
+// El pedido se busca primero y se comprueba la ventana de 3 horas en el
+// servidor; después se validan los campos con las mismas reglas del
+// formulario manual. El tipo (menudeo/mayoreo) decide qué función actualiza.
+// Devuelve el pedido actualizado, o responde con el error y devuelve null.
+async function editManualOrder(req, res, editedBy) {
+  const { rows } = await pool.query('SELECT * FROM orders WHERE id = $1', [req.params.id]);
+  const o = rows[0];
+  const winErr = manualEditError(o);
+  if (winErr) { res.status(403).json({ error: winErr }); return null; }
+  const err = o.kind === 'mayoreo' ? manualMayoreoInputError(req.body || {}) : manualOrderInputError(req.body || {});
+  if (err) { res.status(400).json({ error: err }); return null; }
+  return o.kind === 'mayoreo'
+    ? updateManualMayoreoOrder(o.id, req.body || {}, editedBy)
+    : updateManualOrder(o.id, req.body || {}, editedBy);
+}
+
+// Dueño edita un pedido manual (Bodega → Pedidos).
+app.post('/api/orders/:id/edit-manual', A.requireOwner, asyncH(async (req, res) => {
+  const order = await editManualOrder(req, res, 'VeMe (dueño)');
+  if (order) res.json({ order });
+}));
+
+// Personal edita un pedido manual (Personal). El dueño recibe una
+// notificación, como cuando el personal registra un pedido manual.
+app.post('/api/orders/:id/edit-manual-staff', A.requireWorkerOrOwner, asyncH(async (req, res) => {
+  const order = await editManualOrder(req, res, req.staffName || 'Personal');
+  if (!order) return;
+  if (req.worker) {
+    await notifyOwner('pedido_manual_editado', `Pedido manual editado por ${req.staffName}`,
+      `#${order.id} · ${order.description} · ${order.requester_name || ''}`, order.id);
+  }
+  res.json({ order });
+}));
+
 
 // Owner registers a manual order (Bodega → Pedidos). Same behavior as before.
 app.post('/api/orders/manual', A.requireOwner, asyncH(async (req, res) => {
