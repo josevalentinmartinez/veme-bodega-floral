@@ -706,6 +706,12 @@ const normFlowerName = (s) => {
   };
   return norm(s).split(/\s+/).map(stem).join(' ');
 };
+// Paquete y manojo son lo mismo: se juntan. Docena y caja quedan aparte.
+const canonUnit = (u) => {
+  const n = String(u || 'paquete').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  if (n === 'paquete' || n === 'paquetes' || n === 'manojo' || n === 'manojos') return 'paquete';
+  return u || 'paquete';
+};
 async function computePurchaseList() {
   // La Lista de compra es solo para mayoreo: los pedidos de ramos
   // (menudeo y arreglos) se hacen en la bodega con la flor que ya hay,
@@ -723,7 +729,7 @@ async function computePurchaseList() {
   // (manojo, paquete), las cantidades salen juntas en la misma fila.
   const flowers = [];
   const add = (label, unit, qty, orders) => {
-    const u = unit || 'paquete';
+    const u = canonUnit(unit);
     const key = normFlowerName(label);
     let f = flowers.find((x) => x.key === key);
     if (!f) { f = { key, label, units: [], orders: 0 }; flowers.push(f); }
@@ -742,13 +748,13 @@ app.get('/api/purchase-list', A.requireOwner, asyncH(async (req, res) => res.jso
 app.post('/api/purchase-list/owner-item', A.requireOwner, asyncH(async (req, res) => {
   const { flowerName, qty, unitLabel } = req.body || {};
   if (!flowerName || !qty) return res.status(400).json({ error: 'Flor y cantidad obligatorias' });
-  const unit = unitLabel || 'paquete';
+  const unit = canonUnit(unitLabel);
   const name = String(flowerName).trim();
   // Si VeMe ya tiene esa flor en la lista, la cantidad se suma a la fila
   // que ya está (mismo nombre sin importar mayúsculas/acentos ni
   // singular/plural, y misma unidad), en vez de crear una fila duplicada.
   const all = await pool.query('SELECT * FROM owner_purchase_items ORDER BY id');
-  const hit = all.rows.find((r) => normFlowerName(r.flower_name) === normFlowerName(name) && (r.unit_label || 'paquete') === unit);
+  const hit = all.rows.find((r) => normFlowerName(r.flower_name) === normFlowerName(name) && canonUnit(r.unit_label) === unit);
   let item;
   if (hit) {
     const upd = await pool.query('UPDATE owner_purchase_items SET qty = qty + $1 WHERE id = $2 RETURNING *', [qty, hit.id]);
