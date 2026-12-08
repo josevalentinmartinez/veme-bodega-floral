@@ -824,7 +824,7 @@ async function renderOwnerView(view) {
       let menHtml = '<p class="muted">Sin pedidos.</p>';
       try { mayHtml = renderList(may); menHtml = renderMenudeo(men); } catch (e) { console.error('No se pudieron mostrar los pedidos', e); }
       box.innerHTML = `<div class="card"><h3>Registrar pedido manual</h3>
-        <p class="muted">Para pedidos que llegan fuera de la página (Messenger, WhatsApp, tienda). Quedan guardados como un pedido más: aparecen aquí en Pedidos y en la Lista de compra (los de mayoreo también en Repartición), y en Historial cuando se marcan entregados.</p>
+        <p class="muted">Para pedidos que llegan fuera de la página (Messenger, WhatsApp, tienda). Quedan guardados como un pedido más: aparecen aquí en Pedidos, y en Historial cuando se marcan entregados. No aparecen en la Lista de compra ni en Repartición (los de mayoreo sí); si hace falta flor, se agrega con el botón de flor de VeMe en la Lista de compra.</p>
         <div class="row"><input id="mo-client" placeholder="Cliente (ej. Lorena Elías)" style="max-width:220px">
         <input id="mo-phone" type="tel" placeholder="Teléfono / WhatsApp (opcional)" style="max-width:190px">
         <select id="mo-channel" style="max-width:160px"><option>Messenger</option><option>WhatsApp</option><option>Tienda</option><option>Otro</option></select></div>
@@ -1369,7 +1369,7 @@ async function loadWorkerPanel() {
     // aquí para que el agrupado por día y hora sea seguro.
     sortByDelivery(orders).forEach((o) => { const k = dayLabel(o); (groups[k] = groups[k] || []).push(o); });
     $('#worker-schedule').innerHTML = `<div class="card"><h3>Registrar pedido manual</h3>
-      <p class="muted">Para pedidos que llegan fuera de la página (Messenger, WhatsApp, tienda). Quedan guardados como un pedido más: aparecen en tus pedidos activos y en la Lista de compra (los de mayoreo también en Repartición), y en Historial cuando se marcan entregados. El dueño ve que lo registraste tú.</p>
+      <p class="muted">Para pedidos que llegan fuera de la página (Messenger, WhatsApp, tienda). Quedan guardados como un pedido más: aparecen en tus pedidos activos, y en Historial cuando se marcan entregados. No aparecen en la Lista de compra ni en Repartición (los de mayoreo sí). El dueño ve que lo registraste tú.</p>
       <div class="row"><input id="smo-client" placeholder="Cliente (ej. Lorena Elías)" style="max-width:220px">
       <input id="smo-phone" type="tel" placeholder="Teléfono / WhatsApp (opcional)" style="max-width:190px">
       <select id="smo-channel" style="max-width:160px"><option>Messenger</option><option>WhatsApp</option><option>Tienda</option><option>Otro</option></select></div>
