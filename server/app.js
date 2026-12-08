@@ -707,16 +707,19 @@ async function computePurchaseList() {
      GROUP BY oi.label, oi.unit_label ORDER BY oi.label`
   );
   const veme = await pool.query('SELECT * FROM owner_purchase_items ORDER BY id');
-  // Las flores de VeMe se suman en la misma tabla con las de los pedidos:
-  // una sola fila por flor (mismo nombre sin importar mayúsculas/acentos
-  // y misma unidad), con la cantidad total. Nada queda aparte.
+  // Las flores se juntan en una sola fila por nombre (sin importar
+  // mayúsculas/minúsculas ni acentos) y misma unidad, con la cantidad
+  // total: lo de los pedidos y lo de VeMe. Nada queda en dos filas separadas.
   const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
-  const merged = rows.map((r) => ({ label: r.label, unit_label: r.unit_label, qty: Number(r.qty), orders: Number(r.orders) }));
-  for (const v of veme.rows) {
-    const hit = merged.find((m) => norm(m.label) === norm(v.flower_name) && (m.unit_label || 'paquete') === (v.unit_label || 'paquete'));
-    if (hit) hit.qty += Number(v.qty);
-    else merged.push({ label: v.flower_name, unit_label: v.unit_label || 'paquete', qty: Number(v.qty), orders: 0 });
-  }
+  const merged = [];
+  const add = (label, unit, qty, orders) => {
+    const u = unit || 'paquete';
+    const hit = merged.find((m) => norm(m.label) === norm(label) && (m.unit_label || 'paquete') === u);
+    if (hit) { hit.qty += Number(qty); hit.orders += Number(orders); }
+    else merged.push({ label, unit_label: u, qty: Number(qty), orders: Number(orders) });
+  };
+  rows.forEach((r) => add(r.label, r.unit_label, r.qty, r.orders));
+  veme.rows.forEach((v) => add(v.flower_name, v.unit_label, v.qty, 0));
   merged.sort((a, b) => a.label.localeCompare(b.label, 'es'));
   return { items: merged, vemeItems: veme.rows };
 }
