@@ -886,8 +886,8 @@ async function renderOwnerView(view) {
       const byFlower = {};
       d.portions.forEach((p) => { (byFlower[p.label] = byFlower[p.label] || { total: 0, parts: [] }); byFlower[p.label].total += Number(p.qty); byFlower[p.label].parts.push(p); });
       box.innerHTML = `<div class="row"><h3 style="margin:0">Repartición</h3><button class="ghost" onclick="printReparto()">🖨️ Imprimir</button></div>` + Object.entries(byFlower).map(([label, g]) => `<div class="card"><b>${esc(label)}</b> — total: ${fmtQty(g.total)}
-        ${g.parts.map((p) => `<label><input type="checkbox" ${p.handed_out ? 'checked' : ''} onchange="markHanded(${p.order_id},'${esc(p.label)}',this.checked)"> Pedido #${p.order_id} · ${esc(p.client_name)} · ${fmtQty(p.qty)} ${esc(p.unit_label)}</label><br>`).join('')}</div>`).join('')
-        + `<h3>VeMe</h3>` + d.vemePortions.map((p) => `<label><input type="checkbox" ${p.handed_out ? 'checked' : ''} onchange="markVemeHanded(${p.id},this.checked)"> ${fmtQty(p.qty)} ${esc(p.flower_name)}</label><br>`).join('');
+        ${g.parts.map((p) => `<label><input type="checkbox" ${p.handed_out ? 'checked' : ''} onchange="markHanded(${p.order_id},'${esc(p.label)}',this)"> <span class="reparto-item${p.handed_out ? ' entregado' : ''}">Pedido #${p.order_id} · ${esc(p.client_name)} · ${fmtQty(p.qty)} ${esc(p.unit_label)}</span></label><br>`).join('')}</div>`).join('')
+        + `<h3>VeMe</h3>` + d.vemePortions.map((p) => `<label><input type="checkbox" ${p.handed_out ? 'checked' : ''} onchange="markVemeHanded(${p.id},this)"> <span class="reparto-item${p.handed_out ? ' entregado' : ''}">${fmtQty(p.qty)} ${esc(p.flower_name)}</span></label><br>`).join('');
     } else if (view === 'lista') {
       const l = await apiOwner('/api/purchase-list');
       box.innerHTML = `<div class="row"><h3 style="margin:0">Lista de compra</h3><button class="ghost" onclick="printLista()">🖨️ Imprimir</button></div><table><tr><th>Flor</th><th>Cantidad</th><th>Pedidos</th></tr>
@@ -1295,8 +1295,8 @@ window.printReparto = async () => {
   }
   doc.save(`reparticion-${pdfStamp()}.pdf`);
 };
-window.markHanded = async (orderId, key, v) => { await apiOwner('/api/distribution/handed-out', { body: { orderId, flowerKey: key, handedOut: v } }); };
-window.markVemeHanded = async (id, v) => { await apiOwner('/api/distribution/owner-handed-out', { body: { id, handedOut: v } }); };
+window.markHanded = async (orderId, key, el) => { await apiOwner('/api/distribution/handed-out', { body: { orderId, flowerKey: key, handedOut: el.checked } }); el.closest('label').querySelector('.reparto-item').classList.toggle('entregado', el.checked); };
+window.markVemeHanded = async (id, el) => { await apiOwner('/api/distribution/owner-handed-out', { body: { id, handedOut: el.checked } }); el.closest('label').querySelector('.reparto-item').classList.toggle('entregado', el.checked); };
 window.saveFlower = async (id, name) => {
   await apiOwner('/api/flowers', { body: { id, name, mayoreoPrice: Number(document.getElementById('pmay-' + id).value) || null, menudeoPrice: Number(document.getElementById('pmen-' + id).value) || null } });
   alert('Precios guardados.');
