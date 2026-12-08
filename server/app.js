@@ -723,8 +723,11 @@ app.delete('/api/purchase-list/owner-item/:id', A.requireOwner, asyncH(async (re
 app.get('/api/distribution', A.requireOwner, asyncH(async (req, res) => {
   // Repartición es solo para mayoreo: los pedidos de ramos (menudeo y
   // arreglos) se hacen en la bodega y no se reparten, así que no salen aquí.
+  // El nombre que se muestra es el que se registró en el pedido manual
+  // (requester_name): los pedidos manuales cuelgan del cliente compartido
+  // "Cliente externo" y si no, en Repartición saldría ese nombre genérico.
   const { rows } = await pool.query(
-    `SELECT o.id AS order_id, o.kind, c.name AS client_name, c.shop_name, oi.label, oi.unit_label,
+    `SELECT o.id AS order_id, o.kind, COALESCE(NULLIF(o.requester_name, ''), c.name) AS client_name, c.shop_name, oi.label, oi.unit_label,
             SUM(oi.qty) AS qty, COALESCE(dm.handed_out, false) AS handed_out
      FROM order_items oi JOIN orders o ON o.id = oi.order_id
      JOIN clients c ON c.id = o.client_id
