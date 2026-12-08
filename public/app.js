@@ -255,12 +255,16 @@ function suggestFlowers(q) {
   if (!nq) return [];
   return catalogFlowers.filter((f) => normText(f.name).includes(nq) || flowerAliases(f).some((a) => normText(a).includes(nq)));
 }
-function renderMayoreoCatalog() {
-  const box = $('#mayoreo-catalog');
+// El catálogo se pinta en tres lugares con su propio estado: el formulario
+// de Tengo Florería (#mayoreo-catalog) y los pedidos manuales de mayoreo de
+// Bodega (#mmo-catalog) y Personal (#smmo-catalog).
+const mmoCatalogQty = {}; // Bodega (dueño)
+const smmoCatalogQty = {}; // Personal (staff)
+function renderCatalogGrid(box, qty) {
   if (!box) return;
   if (!catalogFlowers.length) { box.innerHTML = ''; return; }
   box.innerHTML = `<div class="mayoreo-catalog">` + catalogFlowers.map((f) => {
-    const q = catalogQty[f.id] || 0;
+    const q = qty[f.id] || 0;
     const photo = f.photo_url ? `<img src="${esc(f.photo_url)}" alt="${esc(f.name)}" loading="lazy">` : `<div class="no-photo">🌸<span>Foto pendiente</span></div>`;
     return `<div class="cat-card">${photo}
       <div class="cat-name">${esc(f.name)}</div>
@@ -274,12 +278,30 @@ function renderMayoreoCatalog() {
   box.querySelectorAll('.stepper button').forEach((b) => {
     b.onclick = () => {
       const id = Number(b.dataset.id);
-      catalogQty[id] = Math.max(0, (catalogQty[id] || 0) + Number(b.dataset.d));
-      renderMayoreoCatalog();
-      updateMayoreoCount();
+      qty[id] = Math.max(0, (qty[id] || 0) + Number(b.dataset.d));
+      renderCatalogGrid(box, qty);
+      if (box.id === 'mayoreo-catalog') updateMayoreoCount();
     };
   });
 }
+function renderMayoreoCatalog() { renderCatalogGrid($('#mayoreo-catalog'), catalogQty); }
+function manualCatalogQty(prefix) {
+  if (prefix === 'mmo') return mmoCatalogQty;
+  if (prefix === 'smmo') return smmoCatalogQty;
+  return null; // formularios de edición: sin catálogo
+}
+function renderManualCatalog(prefix) {
+  renderCatalogGrid(document.getElementById(prefix + '-catalog'), manualCatalogQty(prefix));
+}
+window.toggleManualCatalog = (prefix) => {
+  const box = document.getElementById(prefix + '-catalog');
+  const btn = document.getElementById(prefix + '-catalog-btn');
+  if (!box) return;
+  const open = box.style.display === 'none';
+  box.style.display = open ? '' : 'none';
+  if (btn) btn.textContent = open ? '🌸 Ocultar catálogo' : '🌸 Ver catálogo';
+  if (open) renderManualCatalog(prefix);
+};
 // Junta lo elegido en el catálogo con las filas escritas a mano; si una flor
 // se repite con la misma unidad, se suma la cantidad.
 function collectMayoreoItems() {
@@ -930,6 +952,8 @@ async function renderOwnerView(view) {
         <div class="row"><input id="mmo-client" placeholder="Cliente / florería (ej. Florería Rosas)" style="max-width:220px">
         <input id="mmo-phone" type="tel" placeholder="Teléfono / WhatsApp (opcional)" style="max-width:190px">
         <select id="mmo-channel" style="max-width:160px"><option>Messenger</option><option>WhatsApp</option><option>Tienda</option><option>Otro</option></select></div>
+        <div class="row"><button class="ghost" id="mmo-catalog-btn" type="button" onclick="toggleManualCatalog('mmo')">🌸 Ver catálogo</button></div>
+        <div id="mmo-catalog" style="display:none"></div>
         <div id="mmo-rows"></div>
         <div class="row"><button class="ghost" onclick="addManualMayoreoRow('mmo')">+ Agregar flor</button></div>
         <div class="row"><input id="mmo-date" type="date" style="max-width:180px" title="Fecha de entrega (opcional)">
@@ -1125,11 +1149,25 @@ function toggleManualMayoreoForm(formId, prefix) {
 window.toggleManualMayoreo = () => toggleManualMayoreoForm('mo-mayoreo-form', 'mmo');
 window.toggleStaffManualMayoreo = () => toggleManualMayoreoForm('smo-mayoreo-form', 'smmo');
 function collectManualMayoreoItems(prefix) {
-  return [...document.querySelectorAll('#' + prefix + '-rows .mm-row')].map((r) => ({
-    name: r.querySelector('.mm-name').value.trim(),
-    qty: Number(r.querySelector('.mm-qty').value) || 0,
-    unitLabel: r.querySelector('.mm-unit').value,
-  })).filter((i) => i.name);
+  const items = [];
+  // Lo elegido en el catálogo de este formulario (Bodega/Personal); en los
+  // formularios de edición no hay catálogo.
+  const qty = manualCatalogQty(prefix);
+  if (qty) {
+    catalogFlowers.forEach((f) => {
+      const q = qty[f.id] || 0;
+      if (q > 0) items.push({ name: f.name, qty: q, unitLabel: f.unit_label || 'paquete' });
+    });
+  }
+  [...document.querySelectorAll('#' + prefix + '-rows .mm-row')].forEach((r) => {
+    const name = r.querySelector('.mm-name').value.trim();
+    const q = Number(r.querySelector('.mm-qty').value) || 0;
+    const unitLabel = r.querySelector('.mm-unit').value;
+    if (!name) return;
+    const same = items.find((i) => normText(i.name) === normText(name) && i.unitLabel === unitLabel);
+    if (same) same.qty += q; else items.push({ name, qty: q, unitLabel });
+  });
+  return items.filter((i) => i.name);
 }
 window.submitManualMayoreoOrder = async () => {
   const msg = document.getElementById('mmo-msg');
@@ -1148,6 +1186,7 @@ window.submitManualMayoreoOrder = async () => {
     if (!items.length) { if (msg) msg.textContent = 'Agrega al menos una flor.'; return; }
     const r = await apiOwner('/api/orders/manual-mayoreo', { body });
     alert(`Pedido manual de mayoreo #${r.order.id} registrado.`);
+    for (const k in mmoCatalogQty) delete mmoCatalogQty[k];
     renderOwnerView('pedidos');
   } catch (e) { if (msg) msg.textContent = e.message; else alert(e.message); }
 };
@@ -1168,6 +1207,7 @@ window.submitStaffManualMayoreoOrder = async () => {
     if (!items.length) { if (msg) msg.textContent = 'Agrega al menos una flor.'; return; }
     const r = await apiStaff('/api/orders/manual-mayoreo-staff', { body });
     alert(`Pedido manual de mayoreo #${r.order.id} registrado.`);
+    for (const k in smmoCatalogQty) delete smmoCatalogQty[k];
     loadWorkerPanel();
   } catch (e) { if (msg) msg.textContent = e.message; else alert(e.message); }
 };
@@ -1475,6 +1515,8 @@ async function loadWorkerPanel() {
       <div class="row"><input id="smmo-client" placeholder="Cliente / florería (ej. Florería Rosas)" style="max-width:220px">
       <input id="smmo-phone" type="tel" placeholder="Teléfono / WhatsApp (opcional)" style="max-width:190px">
       <select id="smmo-channel" style="max-width:160px"><option>Messenger</option><option>WhatsApp</option><option>Tienda</option><option>Otro</option></select></div>
+      <div class="row"><button class="ghost" id="smmo-catalog-btn" type="button" onclick="toggleManualCatalog('smmo')">🌸 Ver catálogo</button></div>
+      <div id="smmo-catalog" style="display:none"></div>
       <div id="smmo-rows"></div>
       <div class="row"><button class="ghost" onclick="addManualMayoreoRow('smmo')">+ Agregar flor</button></div>
       <div class="row"><input id="smmo-date" type="date" style="max-width:180px" title="Fecha de entrega (opcional)">

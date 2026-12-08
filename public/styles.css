@@ -315,3 +315,4 @@ footer { text-align: center; color: var(--dim); padding: 18px; font-size: .9rem;
 .flower-suggest { position: absolute; top: 100%; left: 0; right: 0; z-index: 30; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 6px 18px rgba(0,0,0,.15); margin-top: 3px; overflow: hidden; min-width: 200px; }
 .flower-suggest button { display: block; width: 100%; text-align: left; padding: 9px 10px; background: none; border: 0; color: var(--text); cursor: pointer; font-size: .9rem; }
 .flower-suggest button:hover { background: var(--surface-muted, #f3e8ec); }
+#mmo-catalog-btn, #smmo-catalog-btn { width: 100%; }
