@@ -695,10 +695,14 @@ app.get('/api/order-photos/:id', asyncH(async (req, res) => {
 
 // ---------- purchase list + distribution ----------
 async function computePurchaseList() {
+  // La Lista de compra es solo para mayoreo: los pedidos de ramos
+  // (menudeo y arreglos) se hacen en la bodega con la flor que ya hay,
+  // así que no salen aquí. Si hace falta flor para un ramo, el dueño la
+  // agrega con el botón de flor de VeMe y sale en "Flores de VeMe".
   const { rows } = await pool.query(
     `SELECT oi.label, oi.unit_label, SUM(oi.qty) AS qty, COUNT(DISTINCT oi.order_id) AS orders
      FROM order_items oi JOIN orders o ON o.id = oi.order_id
-     WHERE o.status NOT IN ('entregado','cancelado','devuelto')
+     WHERE o.status NOT IN ('entregado','cancelado','devuelto') AND o.kind = 'mayoreo'
      GROUP BY oi.label, oi.unit_label ORDER BY oi.label`
   );
   const veme = await pool.query('SELECT * FROM owner_purchase_items ORDER BY id');
