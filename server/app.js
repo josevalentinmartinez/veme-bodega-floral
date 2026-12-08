@@ -695,6 +695,17 @@ app.get('/api/order-photos/:id', asyncH(async (req, res) => {
 }));
 
 // ---------- purchase list + distribution ----------
+// Mismo nombre = misma flor: sin importar mayúsculas/minúsculas, acentos
+// ni singular/plural (girasol/Girasoles, rosa/rosas).
+const normFlowerName = (s) => {
+  const norm = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  const stem = (w) => {
+    if (w.length > 3 && w.endsWith('es') && !/[aeiou]/.test(w[w.length - 3])) return w.slice(0, -2);
+    if (w.length > 2 && w.endsWith('s')) return w.slice(0, -1);
+    return w;
+  };
+  return norm(s).split(/\s+/).map(stem).join(' ');
+};
 async function computePurchaseList() {
   // La Lista de compra es solo para mayoreo: los pedidos de ramos
   // (menudeo y arreglos) se hacen en la bodega con la flor que ya hay,
@@ -707,21 +718,24 @@ async function computePurchaseList() {
      GROUP BY oi.label, oi.unit_label ORDER BY oi.label`
   );
   const veme = await pool.query('SELECT * FROM owner_purchase_items ORDER BY id');
-  // Las flores se juntan en una sola fila por nombre (sin importar
-  // mayúsculas/minúsculas ni acentos) y misma unidad, con la cantidad
-  // total: lo de los pedidos y lo de VeMe. Nada queda en dos filas separadas.
-  const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
-  const merged = [];
+  // Una sola fila por flor, no importa de quién sea: se juntan lo de los
+  // pedidos de clientes y lo de VeMe. Si una flor tiene varias unidades
+  // (manojo, paquete), las cantidades salen juntas en la misma fila.
+  const flowers = [];
   const add = (label, unit, qty, orders) => {
     const u = unit || 'paquete';
-    const hit = merged.find((m) => norm(m.label) === norm(label) && (m.unit_label || 'paquete') === u);
-    if (hit) { hit.qty += Number(qty); hit.orders += Number(orders); }
-    else merged.push({ label, unit_label: u, qty: Number(qty), orders: Number(orders) });
+    const key = normFlowerName(label);
+    let f = flowers.find((x) => x.key === key);
+    if (!f) { f = { key, label, units: [], orders: 0 }; flowers.push(f); }
+    const uu = f.units.find((x) => x.unit === u);
+    if (uu) uu.qty += Number(qty);
+    else f.units.push({ unit: u, qty: Number(qty) });
+    f.orders += Number(orders);
   };
   rows.forEach((r) => add(r.label, r.unit_label, r.qty, r.orders));
   veme.rows.forEach((v) => add(v.flower_name, v.unit_label, v.qty, 0));
-  merged.sort((a, b) => a.label.localeCompare(b.label, 'es'));
-  return { items: merged, vemeItems: veme.rows };
+  flowers.sort((a, b) => a.label.localeCompare(b.label, 'es'));
+  return { items: flowers, vemeItems: veme.rows };
 }
 app.get('/api/purchase-list', A.requireOwner, asyncH(async (req, res) => res.json(await computePurchaseList())));
 
@@ -731,11 +745,10 @@ app.post('/api/purchase-list/owner-item', A.requireOwner, asyncH(async (req, res
   const unit = unitLabel || 'paquete';
   const name = String(flowerName).trim();
   // Si VeMe ya tiene esa flor en la lista, la cantidad se suma a la fila
-  // que ya está (mismo nombre sin importar mayúsculas/acentos y misma unidad),
-  // en vez de crear una fila duplicada.
-  const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  // que ya está (mismo nombre sin importar mayúsculas/acentos ni
+  // singular/plural, y misma unidad), en vez de crear una fila duplicada.
   const all = await pool.query('SELECT * FROM owner_purchase_items ORDER BY id');
-  const hit = all.rows.find((r) => norm(r.flower_name) === norm(name) && (r.unit_label || 'paquete') === unit);
+  const hit = all.rows.find((r) => normFlowerName(r.flower_name) === normFlowerName(name) && (r.unit_label || 'paquete') === unit);
   let item;
   if (hit) {
     const upd = await pool.query('UPDATE owner_purchase_items SET qty = qty + $1 WHERE id = $2 RETURNING *', [qty, hit.id]);
