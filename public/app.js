@@ -326,6 +326,34 @@ window.toggleListaCatalog = () => {
   if (btn) btn.textContent = listaCatalogOpen ? '🌸 Ocultar catálogo' : '🌸 Ver catálogo';
   if (listaCatalogOpen) renderListaCatalog();
 };
+// Agrupa la repartición por flor (mismo nombre sin importar
+// mayúsculas/minúsculas ni acentos) y misma unidad: el total suma lo de
+// los pedidos de clientes y lo de VeMe, y cada parte sigue diciendo para
+// quién es (Pedido #N · cliente, o VeMe).
+const normFlower = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+function groupDistribution(d) {
+  const groups = [];
+  const add = (label, unit, qty, part) => {
+    const u = unit || 'paquete';
+    const key = normFlower(label) + '|' + u;
+    let g = groups.find((x) => x.key === key);
+    if (!g) { g = { key, label, unit: u, total: 0, parts: [] }; groups.push(g); }
+    g.total += Number(qty);
+    g.parts.push(part);
+  };
+  (d.portions || []).forEach((p) => add(p.label, p.unit_label, p.qty, { kind: 'client', ...p }));
+  (d.vemePortions || []).forEach((p) => add(p.flower_name, p.unit_label, p.qty, { kind: 'veme', ...p }));
+  groups.sort((a, b) => a.label.localeCompare(b.label, 'es'));
+  return groups;
+}
+function repartoPartHtml(p) {
+  if (p.kind === 'veme') return `<label><input type="checkbox" ${p.handed_out ? 'checked' : ''} onchange="markVemeHanded(${p.id},this)"> <span class="reparto-item${p.handed_out ? ' entregado' : ''}">VeMe · ${fmtQty(p.qty)} ${esc(p.unit_label || 'paquete')}</span></label><br>`;
+  return `<label><input type="checkbox" ${p.handed_out ? 'checked' : ''} onchange="markHanded(${p.order_id},'${esc(p.label)}',this)"> <span class="reparto-item${p.handed_out ? ' entregado' : ''}">Pedido #${p.order_id} · ${esc(p.client_name)} · ${fmtQty(p.qty)} ${esc(p.unit_label)}</span></label><br>`;
+}
+function repartoPartText(p) {
+  if (p.kind === 'veme') return `VeMe · ${fmtQty(p.qty)} ${p.unit_label || 'paquete'}${p.handed_out ? ' (entregado)' : ''}`;
+  return `Pedido #${p.order_id} · ${p.client_name} · ${fmtQty(p.qty)} ${p.unit_label}${p.handed_out ? ' (entregado)' : ''}`;
+}
 // Junta lo elegido en el catálogo con las filas escritas a mano; si una flor
 // se repite con la misma unidad, se suma la cantidad.
 function collectMayoreoItems() {
@@ -1017,11 +1045,9 @@ async function renderOwnerView(view) {
         <button class="ghost" onclick="ownerCloseConv(${c.id})">Cerrar conversación</button>${waButton(c.client_phone, `Hola ${c.client_name}, le escribimos de VeMe Bodega Floral 🌸.`)}</div>` : ''}</div>`).join('') || '<p class="muted">Sin conversaciones.</p>');
     } else if (view === 'reparto') {
       const d = await apiOwner('/api/distribution');
-      const byFlower = {};
-      d.portions.forEach((p) => { (byFlower[p.label] = byFlower[p.label] || { total: 0, parts: [] }); byFlower[p.label].total += Number(p.qty); byFlower[p.label].parts.push(p); });
-      box.innerHTML = `<div class="row"><h3 style="margin:0">Repartición</h3><button class="ghost" onclick="printReparto()">🖨️ Imprimir</button></div>` + Object.entries(byFlower).map(([label, g]) => `<div class="card"><b>${esc(label)}</b> — total: ${fmtQty(g.total)}
-        ${g.parts.map((p) => `<label><input type="checkbox" ${p.handed_out ? 'checked' : ''} onchange="markHanded(${p.order_id},'${esc(p.label)}',this)"> <span class="reparto-item${p.handed_out ? ' entregado' : ''}">Pedido #${p.order_id} · ${esc(p.client_name)} · ${fmtQty(p.qty)} ${esc(p.unit_label)}</span></label><br>`).join('')}</div>`).join('')
-        + `<h3>VeMe</h3>` + d.vemePortions.map((p) => `<label><input type="checkbox" ${p.handed_out ? 'checked' : ''} onchange="markVemeHanded(${p.id},this)"> <span class="reparto-item${p.handed_out ? ' entregado' : ''}">${fmtQty(p.qty)} ${esc(p.flower_name)}</span></label><br>`).join('');
+      const groups = groupDistribution(d);
+      box.innerHTML = `<div class="row"><h3 style="margin:0">Repartición</h3><button class="ghost" onclick="printReparto()">🖨️ Imprimir</button></div>` + groups.map((g) => `<div class="card"><b>${esc(g.label)}</b> — total: ${fmtQty(g.total)} ${esc(g.unit)}
+        ${g.parts.map(repartoPartHtml).join('')}</div>`).join('');
     } else if (view === 'lista') {
       const l = await apiOwner('/api/purchase-list');
       box.innerHTML = `<div class="row"><h3 style="margin:0">Lista de compra</h3><button class="ghost" onclick="printLista()">🖨️ Imprimir</button></div><table><tr><th>Flor</th><th>Cantidad</th><th>Pedidos</th></tr>
@@ -1427,32 +1453,23 @@ window.printLista = async () => {
 };
 window.printReparto = async () => {
   const d = await apiOwner('/api/distribution');
-  const byFlower = {};
-  d.portions.forEach((p) => { (byFlower[p.label] = byFlower[p.label] || { total: 0, parts: [] }); byFlower[p.label].total += Number(p.qty); byFlower[p.label].parts.push(p); });
+  const groups = groupDistribution(d);
   if (!window.jspdf) {
-    const body = Object.entries(byFlower).map(([label, g]) => `<h3>${esc(label)} — total: ${fmtQty(g.total)}</h3><ul>${g.parts.map((p) => `<li>Pedido #${p.order_id} · ${esc(p.client_name)} · ${fmtQty(p.qty)} ${esc(p.unit_label)}${p.handed_out ? ' (entregado)' : ''}</li>`).join('')}</ul>`).join('')
-      + (d.vemePortions.length ? `<h3>VeMe</h3><ul>${d.vemePortions.map((p) => `<li>${fmtQty(p.qty)} ${esc(p.flower_name)}${p.handed_out ? ' (entregado)' : ''}</li>`).join('')}</ul>` : '');
+    const body = groups.map((g) => `<h3>${esc(g.label)} — total: ${fmtQty(g.total)} ${esc(g.unit)}</h3><ul>${g.parts.map((p) => `<li>${esc(repartoPartText(p))}</li>`).join('')}</ul>`).join('');
     printDoc('Repartición', body);
     return;
   }
   const doc = newPdfDoc('Repartición');
   let y = 40;
   doc.setFontSize(11);
-  Object.entries(byFlower).forEach(([label, g]) => {
+  groups.forEach((g) => {
     if (y > 265) { doc.addPage(); y = 16; }
     doc.setFont('helvetica', 'bold');
-    doc.text(`${label} — total: ${fmtQty(g.total)}`, 14, y); y += 7;
+    doc.text(`${g.label} — total: ${fmtQty(g.total)} ${g.unit}`, 14, y); y += 7;
     doc.setFont('helvetica', 'normal');
-    g.parts.forEach((p) => { y = pdfLines(doc, `Pedido #${p.order_id} · ${p.client_name} · ${fmtQty(p.qty)} ${p.unit_label}${p.handed_out ? ' (entregado)' : ''}`, y); });
+    g.parts.forEach((p) => { y = pdfLines(doc, repartoPartText(p), y); });
     y += 3;
   });
-  if (d.vemePortions.length) {
-    if (y > 265) { doc.addPage(); y = 16; }
-    doc.setFont('helvetica', 'bold');
-    doc.text('VeMe', 14, y); y += 7;
-    doc.setFont('helvetica', 'normal');
-    d.vemePortions.forEach((p) => { y = pdfLines(doc, `${fmtQty(p.qty)} ${p.flower_name}${p.handed_out ? ' (entregado)' : ''}`, y); });
-  }
   doc.save(`reparticion-${pdfStamp()}.pdf`);
 };
 window.markHanded = async (orderId, key, el) => { await apiOwner('/api/distribution/handed-out', { body: { orderId, flowerKey: key, handedOut: el.checked } }); el.closest('label').querySelector('.reparto-item').classList.toggle('entregado', el.checked); };
