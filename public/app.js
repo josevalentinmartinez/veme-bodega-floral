@@ -1025,7 +1025,8 @@ async function renderOwnerView(view) {
     } else if (view === 'lista') {
       const l = await apiOwner('/api/purchase-list');
       box.innerHTML = `<div class="row"><h3 style="margin:0">Lista de compra</h3><button class="ghost" onclick="printLista()">🖨️ Imprimir</button></div><table><tr><th>Flor</th><th>Cantidad</th><th>Pedidos</th></tr>
-        ${l.items.map((i) => `<tr><td>${esc(i.label)}</td><td>${fmtQty(i.qty)} ${esc(i.unit_label)}</td><td>${i.orders}</td></tr>`).join('')}</table>
+        ${l.items.map((i) => `<tr><td>${esc(i.label)}</td><td>${fmtQty(i.qty)} ${esc(i.unit_label)}</td><td>${i.orders === 0 ? 'VeMe' : i.orders}</td></tr>`).join('')}</table>
+        <p class="muted">Las cantidades ya incluyen las flores de VeMe.</p>
         <h3>Flores de VeMe</h3>${l.vemeItems.map((i) => `<div>${fmtQty(i.qty)} ${esc(i.flower_name)} (${esc(i.unit_label)}) <button class="ghost" onclick="delVemeItem(${i.id})">Quitar</button></div>`).join('')}
         <div><textarea id="veme-list" rows="3" placeholder="6 mini gerberas&#10;10 rosas" style="width:100%;box-sizing:border-box"></textarea></div>
         <div class="row"><button class="ghost" id="btn-add-veme">Agregar flor de VeMe</button></div>
@@ -1412,21 +1413,16 @@ function printDoc(title, bodyHtml) {
 }
 window.printLista = async () => {
   const l = await apiOwner('/api/purchase-list');
+  // La tabla ya trae todo sumado (pedidos + VeMe), así que se imprime
+  // solo la tabla: si se agregara la sección de VeMe aparte, se contaría doble.
+  const ord = (i) => (i.orders === 0 ? 'VeMe' : String(i.orders));
   if (!window.jspdf) {
-    const rows = l.items.map((i) => `<tr><td>${esc(i.label)}</td><td>${fmtQty(i.qty)} ${esc(i.unit_label)}</td><td>${i.orders}</td></tr>`).join('');
-    const veme = l.vemeItems.map((i) => `<li>${fmtQty(i.qty)} ${esc(i.flower_name)} (${esc(i.unit_label)})</li>`).join('');
-    printDoc('Lista de compra', `<table><tr><th>Flor</th><th>Cantidad</th><th>Pedidos</th></tr>${rows}</table>${veme ? '<h3>Flores de VeMe</h3><ul>' + veme + '</ul>' : ''}`);
+    const rows = l.items.map((i) => `<tr><td>${esc(i.label)}</td><td>${fmtQty(i.qty)} ${esc(i.unit_label)}</td><td>${ord(i)}</td></tr>`).join('');
+    printDoc('Lista de compra', `<table><tr><th>Flor</th><th>Cantidad</th><th>Pedidos</th></tr>${rows}</table>`);
     return;
   }
   const doc = newPdfDoc('Lista de compra');
-  doc.autoTable({ startY: 38, head: [['Flor', 'Cantidad', 'Pedidos']], body: l.items.map((i) => [i.label, `${fmtQty(i.qty)} ${i.unit_label}`, String(i.orders)]) });
-  let y = doc.lastAutoTable.finalY + 10;
-  if (l.vemeItems.length) {
-    doc.setFont('helvetica', 'bold'); doc.setFontSize(12);
-    doc.text('Flores de VeMe', 14, y); y += 7;
-    doc.setFont('helvetica', 'normal'); doc.setFontSize(11);
-    l.vemeItems.forEach((i) => { if (y > 275) { doc.addPage(); y = 16; } doc.text(`${fmtQty(i.qty)} ${i.flower_name} (${i.unit_label})`, 14, y); y += 6; });
-  }
+  doc.autoTable({ startY: 38, head: [['Flor', 'Cantidad', 'Pedidos']], body: l.items.map((i) => [i.label, `${fmtQty(i.qty)} ${i.unit_label}`, ord(i)]) });
   doc.save(`lista-de-compra-${pdfStamp()}.pdf`);
 };
 window.printReparto = async () => {
