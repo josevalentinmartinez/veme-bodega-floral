@@ -867,7 +867,7 @@ async function renderOwnerView(view) {
         return `<div class="card"><b>#${o.id}</b> · ${kindLabel(o.kind)} · ${stateText} · ${esc(o.client?.shop_name || o.client?.name || '')}${o.channel && o.registered_by ? ` · Registrado por: ${esc(o.registered_by)}` : ''}${fmtTime(o.delivery_datetime) ? ` · <span class="chip">⏰ ${esc(fmtTime(o.delivery_datetime))}</span>` : ''}
         <div class="muted">Entrega: ${fmtDateTime(o.delivery_datetime || o.delivery_date)}</div>
         <div class="row"><select id="st-${o.id}">${['nuevo', 'confirmado', 'en_preparacion', 'listo', 'entregado', 'cancelado'].map((s) => `<option ${s === o.status ? 'selected' : ''}>${s}</option>`).join('')}</select>
-        <button class="ghost" onclick="setStatus(${o.id},'historial')">Cambiar estatus</button></div></div>`;
+        <button class="ghost" onclick="setStatus(${o.id},'historial')">Cambiar estatus</button>${o.noteLines && o.noteLines.length ? `<button class="ghost" onclick="printNotaOwner(${o.id})">🖨️ Imprimir nota</button>` : ''}</div></div>`;
       }).join('') || '<p class="muted">Sin entregas aún.</p>');
     } else if (view === 'solicitudes') {
       const { requests } = await apiOwner('/api/authorization-requests');
@@ -884,12 +884,12 @@ async function renderOwnerView(view) {
       const d = await apiOwner('/api/distribution');
       const byFlower = {};
       d.portions.forEach((p) => { (byFlower[p.label] = byFlower[p.label] || { total: 0, parts: [] }); byFlower[p.label].total += Number(p.qty); byFlower[p.label].parts.push(p); });
-      box.innerHTML = `<h3>Repartición</h3>` + Object.entries(byFlower).map(([label, g]) => `<div class="card"><b>${esc(label)}</b> — total: ${fmtQty(g.total)}
+      box.innerHTML = `<div class="row"><h3 style="margin:0">Repartición</h3><button class="ghost" onclick="printReparto()">🖨️ Imprimir</button></div>` + Object.entries(byFlower).map(([label, g]) => `<div class="card"><b>${esc(label)}</b> — total: ${fmtQty(g.total)}
         ${g.parts.map((p) => `<label><input type="checkbox" ${p.handed_out ? 'checked' : ''} onchange="markHanded(${p.order_id},'${esc(p.label)}',this.checked)"> Pedido #${p.order_id} · ${esc(p.client_name)} · ${fmtQty(p.qty)} ${esc(p.unit_label)}</label><br>`).join('')}</div>`).join('')
         + `<h3>VeMe</h3>` + d.vemePortions.map((p) => `<label><input type="checkbox" ${p.handed_out ? 'checked' : ''} onchange="markVemeHanded(${p.id},this.checked)"> ${fmtQty(p.qty)} ${esc(p.flower_name)}</label><br>`).join('');
     } else if (view === 'lista') {
       const l = await apiOwner('/api/purchase-list');
-      box.innerHTML = `<h3>Lista de compra</h3><table><tr><th>Flor</th><th>Cantidad</th><th>Pedidos</th></tr>
+      box.innerHTML = `<div class="row"><h3 style="margin:0">Lista de compra</h3><button class="ghost" onclick="printLista()">🖨️ Imprimir</button></div><table><tr><th>Flor</th><th>Cantidad</th><th>Pedidos</th></tr>
         ${l.items.map((i) => `<tr><td>${esc(i.label)}</td><td>${fmtQty(i.qty)} ${esc(i.unit_label)}</td><td>${i.orders}</td></tr>`).join('')}</table>
         <h3>Flores de VeMe</h3>${l.vemeItems.map((i) => `<div>${fmtQty(i.qty)} ${esc(i.flower_name)} (${esc(i.unit_label)}) <button class="ghost" onclick="delVemeItem(${i.id})">Quitar</button></div>`).join('')}
         <div class="row"><input id="veme-name" placeholder="Flor" style="max-width:180px"><input id="veme-qty" type="number" value="1" style="max-width:90px"><button class="ghost" id="btn-add-veme">Agregar flor de VeMe</button></div>`;
@@ -1204,6 +1204,29 @@ window.printNotaOwner = async (id) => {
   w.document.close();
 };
 window.delVemeItem = async (id) => { await apiOwner(`/api/purchase-list/owner-item/${id}`, { method: 'DELETE' }); renderOwnerView('lista'); };
+// Imprimir la Lista de compra y la Repartición: se abre una ventana con
+// solo la lista y se manda a imprimir (mismo patrón que printNotaOwner).
+function printDoc(title, bodyHtml) {
+  const w = window.open('', '_blank');
+  if (!w) { alert('Permite las ventanas emergentes para imprimir.'); return; }
+  const fecha = new Date().toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  w.document.write(`<html><head><title>${esc(title)} · VeMe</title><style>body{font-family:system-ui,sans-serif;padding:24px;color:#222}h1{color:#bc3a72}h2{margin:4px 0 2px}table{border-collapse:collapse;width:100%;margin-top:12px}td,th{border:1px solid #ccc;padding:6px 8px;text-align:left}ul{margin:4px 0 12px}</style></head><body><h1>🌸 VeMe Bodega Floral</h1><h2>${esc(title)}</h2><p>${esc(fecha)}</p>${bodyHtml}<script>window.print()<\/script></body></html>`);
+  w.document.close();
+}
+window.printLista = async () => {
+  const l = await apiOwner('/api/purchase-list');
+  const rows = l.items.map((i) => `<tr><td>${esc(i.label)}</td><td>${fmtQty(i.qty)} ${esc(i.unit_label)}</td><td>${i.orders}</td></tr>`).join('');
+  const veme = l.vemeItems.map((i) => `<li>${fmtQty(i.qty)} ${esc(i.flower_name)} (${esc(i.unit_label)})</li>`).join('');
+  printDoc('Lista de compra', `<table><tr><th>Flor</th><th>Cantidad</th><th>Pedidos</th></tr>${rows}</table>${veme ? '<h3>Flores de VeMe</h3><ul>' + veme + '</ul>' : ''}`);
+};
+window.printReparto = async () => {
+  const d = await apiOwner('/api/distribution');
+  const byFlower = {};
+  d.portions.forEach((p) => { (byFlower[p.label] = byFlower[p.label] || { total: 0, parts: [] }); byFlower[p.label].total += Number(p.qty); byFlower[p.label].parts.push(p); });
+  const body = Object.entries(byFlower).map(([label, g]) => `<h3>${esc(label)} — total: ${fmtQty(g.total)}</h3><ul>${g.parts.map((p) => `<li>Pedido #${p.order_id} · ${esc(p.client_name)} · ${fmtQty(p.qty)} ${esc(p.unit_label)}${p.handed_out ? ' ✓ entregado' : ''}</li>`).join('')}</ul>`).join('')
+    + (d.vemePortions.length ? `<h3>VeMe</h3><ul>${d.vemePortions.map((p) => `<li>${fmtQty(p.qty)} ${esc(p.flower_name)}${p.handed_out ? ' ✓ entregado' : ''}</li>`).join('')}</ul>` : '');
+  printDoc('Repartición', body);
+};
 window.markHanded = async (orderId, key, v) => { await apiOwner('/api/distribution/handed-out', { body: { orderId, flowerKey: key, handedOut: v } }); };
 window.markVemeHanded = async (id, v) => { await apiOwner('/api/distribution/owner-handed-out', { body: { id, handedOut: v } }); };
 window.saveFlower = async (id, name) => {
