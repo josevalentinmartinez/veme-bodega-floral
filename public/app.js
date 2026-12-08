@@ -594,6 +594,7 @@ window.printNota = async (id) => {
   const { orders } = await api('/api/orders/mine');
   const o = orders.find((x) => x.id === id);
   if (!o) return;
+  if (window.jspdf) { downloadNotaPdf(o); return; }
   const w = window.open('', '_blank');
   if (!w) { alert('Permite las ventanas emergentes para imprimir la nota.'); return; }
   w.document.write(`<html><head><title>Nota VeMe #${o.id}</title><style>body{font-family:system-ui,sans-serif;padding:24px}h1{color:#bc3a72}</style></head>
@@ -1197,6 +1198,7 @@ window.printNotaOwner = async (id) => {
   const { orders: delivered } = await apiOwner('/api/orders/delivered');
   const o = orders.concat(delivered).find((x) => x.id === id);
   if (!o || !o.noteLines.length) { alert('Primero guarda la nota con precios.'); return; }
+  if (window.jspdf) { downloadNotaPdf(o); return; }
   const w = window.open('', '_blank');
   if (!w) { alert('Permite las ventanas emergentes para imprimir la nota.'); return; }
   w.document.write(`<html><head><title>Nota VeMe #${o.id}</title><style>body{font-family:system-ui,sans-serif;padding:24px}h1{color:#bc3a72}</style></head>
@@ -1204,28 +1206,94 @@ window.printNotaOwner = async (id) => {
   w.document.close();
 };
 window.delVemeItem = async (id) => { await apiOwner(`/api/purchase-list/owner-item/${id}`, { method: 'DELETE' }); renderOwnerView('lista'); };
-// Imprimir la Lista de compra y la Repartición: se abre una ventana con
-// solo la lista y se manda a imprimir (mismo patrón que printNotaOwner).
+// Imprimir descarga el archivo en PDF con la fecha en el nombre, por
+// ejemplo lista-de-compra-2026-12-07.pdf, para mandarlo a imprimir.
+// Si la librería PDF no cargó (sin internet), se abre la ventana de
+// imprimir de antes como respaldo.
+function pdfStamp() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+function pdfFechaLarga() {
+  return new Date().toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+}
+function newPdfDoc(title) {
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF();
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(16); doc.setTextColor(188, 58, 114);
+  doc.text('VeMe Bodega Floral', 14, 16);
+  doc.setTextColor(40, 40, 40); doc.setFontSize(13);
+  doc.text(title, 14, 25);
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(11); doc.setTextColor(100, 100, 100);
+  doc.text(pdfFechaLarga(), 14, 32);
+  doc.setTextColor(40, 40, 40);
+  return doc;
+}
+function pdfLines(doc, text, y) {
+  const lines = String(text).split('\n').flatMap((ln) => doc.splitTextToSize(ln, 180));
+  lines.forEach((ln) => { if (y > 275) { doc.addPage(); y = 16; } doc.text(ln, 14, y); y += 6; });
+  return y;
+}
+function downloadNotaPdf(o) {
+  const doc = newPdfDoc(`Nota VeMe #${o.id}`);
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(11);
+  pdfLines(doc, notaText(o).replace('🌸 ', ''), 40);
+  doc.save(`nota-veme-${o.id}-${pdfStamp()}.pdf`);
+}
 function printDoc(title, bodyHtml) {
   const w = window.open('', '_blank');
   if (!w) { alert('Permite las ventanas emergentes para imprimir.'); return; }
-  const fecha = new Date().toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-  w.document.write(`<html><head><title>${esc(title)} · VeMe</title><style>body{font-family:system-ui,sans-serif;padding:24px;color:#222}h1{color:#bc3a72}h2{margin:4px 0 2px}table{border-collapse:collapse;width:100%;margin-top:12px}td,th{border:1px solid #ccc;padding:6px 8px;text-align:left}ul{margin:4px 0 12px}</style></head><body><h1>🌸 VeMe Bodega Floral</h1><h2>${esc(title)}</h2><p>${esc(fecha)}</p>${bodyHtml}<script>window.print()<\/script></body></html>`);
+  w.document.write(`<html><head><title>${esc(title)} · VeMe</title><style>body{font-family:system-ui,sans-serif;padding:24px;color:#222}h1{color:#bc3a72}h2{margin:4px 0 2px}table{border-collapse:collapse;width:100%;margin-top:12px}td,th{border:1px solid #ccc;padding:6px 8px;text-align:left}ul{margin:4px 0 12px}</style></head><body><h1>🌸 VeMe Bodega Floral</h1><h2>${esc(title)}</h2><p>${esc(pdfFechaLarga())}</p>${bodyHtml}<script>window.print()<\/script></body></html>`);
   w.document.close();
 }
 window.printLista = async () => {
   const l = await apiOwner('/api/purchase-list');
-  const rows = l.items.map((i) => `<tr><td>${esc(i.label)}</td><td>${fmtQty(i.qty)} ${esc(i.unit_label)}</td><td>${i.orders}</td></tr>`).join('');
-  const veme = l.vemeItems.map((i) => `<li>${fmtQty(i.qty)} ${esc(i.flower_name)} (${esc(i.unit_label)})</li>`).join('');
-  printDoc('Lista de compra', `<table><tr><th>Flor</th><th>Cantidad</th><th>Pedidos</th></tr>${rows}</table>${veme ? '<h3>Flores de VeMe</h3><ul>' + veme + '</ul>' : ''}`);
+  if (!window.jspdf) {
+    const rows = l.items.map((i) => `<tr><td>${esc(i.label)}</td><td>${fmtQty(i.qty)} ${esc(i.unit_label)}</td><td>${i.orders}</td></tr>`).join('');
+    const veme = l.vemeItems.map((i) => `<li>${fmtQty(i.qty)} ${esc(i.flower_name)} (${esc(i.unit_label)})</li>`).join('');
+    printDoc('Lista de compra', `<table><tr><th>Flor</th><th>Cantidad</th><th>Pedidos</th></tr>${rows}</table>${veme ? '<h3>Flores de VeMe</h3><ul>' + veme + '</ul>' : ''}`);
+    return;
+  }
+  const doc = newPdfDoc('Lista de compra');
+  doc.autoTable({ startY: 38, head: [['Flor', 'Cantidad', 'Pedidos']], body: l.items.map((i) => [i.label, `${fmtQty(i.qty)} ${i.unit_label}`, String(i.orders)]) });
+  let y = doc.lastAutoTable.finalY + 10;
+  if (l.vemeItems.length) {
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(12);
+    doc.text('Flores de VeMe', 14, y); y += 7;
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(11);
+    l.vemeItems.forEach((i) => { if (y > 275) { doc.addPage(); y = 16; } doc.text(`${fmtQty(i.qty)} ${i.flower_name} (${i.unit_label})`, 14, y); y += 6; });
+  }
+  doc.save(`lista-de-compra-${pdfStamp()}.pdf`);
 };
 window.printReparto = async () => {
   const d = await apiOwner('/api/distribution');
   const byFlower = {};
   d.portions.forEach((p) => { (byFlower[p.label] = byFlower[p.label] || { total: 0, parts: [] }); byFlower[p.label].total += Number(p.qty); byFlower[p.label].parts.push(p); });
-  const body = Object.entries(byFlower).map(([label, g]) => `<h3>${esc(label)} — total: ${fmtQty(g.total)}</h3><ul>${g.parts.map((p) => `<li>Pedido #${p.order_id} · ${esc(p.client_name)} · ${fmtQty(p.qty)} ${esc(p.unit_label)}${p.handed_out ? ' ✓ entregado' : ''}</li>`).join('')}</ul>`).join('')
-    + (d.vemePortions.length ? `<h3>VeMe</h3><ul>${d.vemePortions.map((p) => `<li>${fmtQty(p.qty)} ${esc(p.flower_name)}${p.handed_out ? ' ✓ entregado' : ''}</li>`).join('')}</ul>` : '');
-  printDoc('Repartición', body);
+  if (!window.jspdf) {
+    const body = Object.entries(byFlower).map(([label, g]) => `<h3>${esc(label)} — total: ${fmtQty(g.total)}</h3><ul>${g.parts.map((p) => `<li>Pedido #${p.order_id} · ${esc(p.client_name)} · ${fmtQty(p.qty)} ${esc(p.unit_label)}${p.handed_out ? ' (entregado)' : ''}</li>`).join('')}</ul>`).join('')
+      + (d.vemePortions.length ? `<h3>VeMe</h3><ul>${d.vemePortions.map((p) => `<li>${fmtQty(p.qty)} ${esc(p.flower_name)}${p.handed_out ? ' (entregado)' : ''}</li>`).join('')}</ul>` : '');
+    printDoc('Repartición', body);
+    return;
+  }
+  const doc = newPdfDoc('Repartición');
+  let y = 40;
+  doc.setFontSize(11);
+  Object.entries(byFlower).forEach(([label, g]) => {
+    if (y > 265) { doc.addPage(); y = 16; }
+    doc.setFont('helvetica', 'bold');
+    doc.text(`${label} — total: ${fmtQty(g.total)}`, 14, y); y += 7;
+    doc.setFont('helvetica', 'normal');
+    g.parts.forEach((p) => { y = pdfLines(doc, `Pedido #${p.order_id} · ${p.client_name} · ${fmtQty(p.qty)} ${p.unit_label}${p.handed_out ? ' (entregado)' : ''}`, y); });
+    y += 3;
+  });
+  if (d.vemePortions.length) {
+    if (y > 265) { doc.addPage(); y = 16; }
+    doc.setFont('helvetica', 'bold');
+    doc.text('VeMe', 14, y); y += 7;
+    doc.setFont('helvetica', 'normal');
+    d.vemePortions.forEach((p) => { y = pdfLines(doc, `${fmtQty(p.qty)} ${p.flower_name}${p.handed_out ? ' (entregado)' : ''}`, y); });
+  }
+  doc.save(`reparticion-${pdfStamp()}.pdf`);
 };
 window.markHanded = async (orderId, key, v) => { await apiOwner('/api/distribution/handed-out', { body: { orderId, flowerKey: key, handedOut: v } }); };
 window.markVemeHanded = async (id, v) => { await apiOwner('/api/distribution/owner-handed-out', { body: { id, handedOut: v } }); };
