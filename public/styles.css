@@ -297,3 +297,21 @@ footer { text-align: center; color: var(--dim); padding: 18px; font-size: .9rem;
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
   .truck-drive, .moto-drive { transform: translateX(38vw); animation: none; }
 }
+
+/* ---------- catálogo de mayoreo (Tengo Florería) ---------- */
+#catalog-toggle-row { margin: 10px 0; }
+#btn-toggle-catalog { width: 100%; }
+.mayoreo-catalog { display: grid; grid-template-columns: repeat(auto-fill, minmax(108px, 1fr)); gap: 10px; margin: 10px 0; }
+.cat-card { border: 1px solid var(--border); border-radius: 12px; padding: 8px; background: var(--surface); text-align: center; }
+.cat-card img { width: 100%; aspect-ratio: 1/1; object-fit: cover; border-radius: 8px; display: block; }
+.cat-card .no-photo { width: 100%; aspect-ratio: 1/1; border-radius: 8px; background: var(--surface-muted, #f3e8ec); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font-size: 1.6rem; }
+.cat-card .no-photo span { font-size: .7rem; color: var(--dim); }
+.cat-name { font-size: .82rem; font-weight: 700; margin: 6px 0 1px; line-height: 1.15; }
+.cat-unit { font-size: .72rem; color: var(--dim); }
+.stepper { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 6px; }
+.stepper button { width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 1rem; font-weight: 800; cursor: pointer; line-height: 1; }
+.stepper b { min-width: 20px; text-align: center; font-size: .95rem; }
+.suggest-wrap { position: relative; display: inline-block; }
+.flower-suggest { position: absolute; top: 100%; left: 0; right: 0; z-index: 30; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 6px 18px rgba(0,0,0,.15); margin-top: 3px; overflow: hidden; min-width: 200px; }
+.flower-suggest button { display: block; width: 100%; text-align: left; padding: 9px 10px; background: none; border: 0; color: var(--text); cursor: pointer; font-size: .9rem; }
+.flower-suggest button:hover { background: var(--surface-muted, #f3e8ec); }

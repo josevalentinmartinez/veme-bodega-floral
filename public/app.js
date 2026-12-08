@@ -232,11 +232,87 @@ function renderAuthFields() {
   };
 }
 
-// ---------- catalog data (no public catalog: only datalist + Bodega) ----------
+// ---------- catalog data ----------
+// El datalist (#flower-suggestions) sigue para los pedidos manuales de
+// Bodega/Personal (todas las flores). El catálogo de Tengo Florería y las
+// sugerencias al escribir solo usan las flores con show_in_catalog.
+let catalogFlowers = [];
+let catalogQty = {}; // flower id -> cantidad elegida en el catálogo
 async function loadCatalog() {
   try { flowers = (await api('/api/flowers', { noAuth: true })).flowers; } catch { flowers = []; }
   const dl = $('#flower-suggestions');
   if (dl) dl.innerHTML = flowers.map((f) => `<option value="${esc(f.name)}">`).join('');
+  catalogFlowers = flowers.filter((f) => f.show_in_catalog !== false)
+    .sort((a, b) => a.name.localeCompare(b.name, 'es'));
+  renderMayoreoCatalog();
+}
+function normText(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); }
+function flowerAliases(f) { return String(f.aliases || '').split(',').map((a) => a.trim()).filter(Boolean); }
+// Sugerencias al escribir: coinciden por nombre o por alias, sin acentos.
+// ("margarita morada" → Anat, "manzanilla" → Santamaría, "leticia" → Estatice)
+function suggestFlowers(q) {
+  const nq = normText(q);
+  if (!nq) return [];
+  return catalogFlowers.filter((f) => normText(f.name).includes(nq) || flowerAliases(f).some((a) => normText(a).includes(nq)));
+}
+function renderMayoreoCatalog() {
+  const box = $('#mayoreo-catalog');
+  if (!box) return;
+  if (!catalogFlowers.length) { box.innerHTML = ''; return; }
+  box.innerHTML = `<div class="mayoreo-catalog">` + catalogFlowers.map((f) => {
+    const q = catalogQty[f.id] || 0;
+    const photo = f.photo_url ? `<img src="${esc(f.photo_url)}" alt="${esc(f.name)}" loading="lazy">` : `<div class="no-photo">🌸<span>Foto pendiente</span></div>`;
+    return `<div class="cat-card">${photo}
+      <div class="cat-name">${esc(f.name)}</div>
+      <div class="cat-unit">${esc(f.unit_label || 'paquete')}</div>
+      <div class="stepper">
+        <button type="button" data-id="${f.id}" data-d="-1" aria-label="Quitar uno">−</button>
+        <b>${q}</b>
+        <button type="button" data-id="${f.id}" data-d="1" aria-label="Agregar uno">+</button>
+      </div></div>`;
+  }).join('') + `</div>`;
+  box.querySelectorAll('.stepper button').forEach((b) => {
+    b.onclick = () => {
+      const id = Number(b.dataset.id);
+      catalogQty[id] = Math.max(0, (catalogQty[id] || 0) + Number(b.dataset.d));
+      renderMayoreoCatalog();
+      updateMayoreoCount();
+    };
+  });
+}
+// Junta lo elegido en el catálogo con las filas escritas a mano; si una flor
+// se repite con la misma unidad, se suma la cantidad.
+function collectMayoreoItems() {
+  const items = [];
+  catalogFlowers.forEach((f) => {
+    const q = catalogQty[f.id] || 0;
+    if (q > 0) items.push({ name: f.name, qty: q, unitLabel: f.unit_label || 'paquete' });
+  });
+  document.querySelectorAll('.mayoreo-row').forEach((r) => {
+    const name = r.querySelector('.m-name').value.trim();
+    const qty = Number(r.querySelector('.m-qty').value) || 1;
+    const unitLabel = r.querySelector('.m-unit').value;
+    if (!name) return;
+    const same = items.find((i) => normText(i.name) === normText(name) && i.unitLabel === unitLabel);
+    if (same) same.qty += qty; else items.push({ name, qty, unitLabel });
+  });
+  return items;
+}
+function showFlowerSuggest(rowDiv, input) {
+  const box = rowDiv.querySelector('.flower-suggest');
+  const hits = suggestFlowers(input.value.trim()).slice(0, 6);
+  if (!hits.length) { box.style.display = 'none'; box.innerHTML = ''; return; }
+  box.innerHTML = hits.map((f) => `<button type="button" data-name="${esc(f.name)}" data-unit="${esc(f.unit_label || 'paquete')}">${esc(f.name)}</button>`).join('');
+  box.style.display = 'block';
+  box.querySelectorAll('button').forEach((b) => {
+    b.onclick = () => {
+      input.value = b.dataset.name;
+      rowDiv.querySelector('.m-unit').value = b.dataset.unit;
+      box.style.display = 'none';
+      input.focus();
+      updateMayoreoCount();
+    };
+  });
 }
 
 // ---------- gallery ----------
@@ -454,18 +530,22 @@ function renderFloreriaGate() {
 function addMayoreoRow() {
   const div = document.createElement('div');
   div.className = 'row mayoreo-row';
-  div.innerHTML = `<input class="m-name" list="flower-suggestions" placeholder="Flor" style="max-width:200px">
+  div.innerHTML = `<span class="suggest-wrap"><input class="m-name" placeholder="Flor" style="max-width:200px" autocomplete="off">
+    <span class="flower-suggest" style="display:none"></span></span>
     <input class="m-qty" type="number" min="1" value="1" style="max-width:90px">
     <select class="m-unit" style="max-width:130px"><option value="paquete">paquete(s)</option><option value="manojo">manojo(s)</option><option value="docena">docena(s)</option><option value="caja">caja(s)</option><option value="ramo">ramo(s)</option><option value="tallo">tallo(s)</option></select>
     <button class="ghost" onclick="this.parentElement.remove();updateMayoreoCount()">✕</button>`;
-  div.querySelector('.m-name').addEventListener('input', updateMayoreoCount);
+  const input = div.querySelector('.m-name');
+  input.addEventListener('input', () => { showFlowerSuggest(div, input); updateMayoreoCount(); });
+  input.addEventListener('blur', () => setTimeout(() => { div.querySelector('.flower-suggest').style.display = 'none'; }, 150));
+  input.addEventListener('focus', () => { if (input.value.trim()) showFlowerSuggest(div, input); });
   $('#mayoreo-rows').appendChild(div);
   updateMayoreoCount();
 }
 function updateMayoreoCount() {
   const btn = $('#btn-send-mayoreo');
   if (!btn) return;
-  const n = [...document.querySelectorAll('.mayoreo-row .m-name')].filter((i) => i.value.trim()).length;
+  const n = collectMayoreoItems().length;
   btn.textContent = n ? `Enviar mi lista (${n} flor${n === 1 ? '' : 'es'})` : 'Enviar mi lista';
 }
 // ---------- reglas de mayoreo por día de semana ----------
@@ -489,10 +569,10 @@ function applyMayoreoRule() {
   if (!mayoreoRule) { box.innerHTML = ''; return; }
   if (mayoreoRule.isWednesday) {
     box.innerHTML = `<div class="amber"><b>Estamos surtiendo. Hoy no es posible realizar pedido</b><br><span class="muted">Puedes volver a pedir mañana, jueves. ¡Gracias por tu comprensión!</span></div>`;
-    ['#mayoreo-rows', '#btn-add-row', '#mayoreo-date', '#mayoreo-date-label', '#mayoreo-notes', '#btn-send-mayoreo'].forEach(hide);
+    ['#mayoreo-rows', '#btn-add-row', '#catalog-toggle-row', '#mayoreo-catalog', '#mayoreo-date', '#mayoreo-date-label', '#mayoreo-notes', '#btn-send-mayoreo'].forEach(hide);
     return;
   }
-  ['#mayoreo-rows', '#btn-add-row', '#mayoreo-date', '#mayoreo-date-label', '#mayoreo-notes', '#btn-send-mayoreo'].forEach(show);
+  ['#mayoreo-rows', '#btn-add-row', '#catalog-toggle-row', '#mayoreo-date', '#mayoreo-date-label', '#mayoreo-notes', '#btn-send-mayoreo'].forEach(show);
   const dateInput = $('#mayoreo-date');
   if (mayoreoRule.isMonTue) {
     // Lunes/martes: la entrega es el próximo jueves; la fecha se prellena
@@ -505,14 +585,20 @@ function applyMayoreoRule() {
   }
 }
 $('#btn-add-row').onclick = addMayoreoRow;
+const btnToggleCatalog = $('#btn-toggle-catalog');
+if (btnToggleCatalog) btnToggleCatalog.onclick = () => {
+  const box = $('#mayoreo-catalog');
+  const open = box.style.display === 'none';
+  box.style.display = open ? '' : 'none';
+  btnToggleCatalog.textContent = open ? '🌸 Ocultar catálogo' : '🌸 Ver catálogo';
+  if (open) renderMayoreoCatalog();
+};
 $('#btn-send-mayoreo').onclick = async () => {
   try {
     // Miércoles: no se reciben pedidos de mayoreo (el servidor también lo
     // rechaza, esto solo evita el intento).
     if (mayoreoRule && mayoreoRule.isWednesday) throw new Error('Estamos surtiendo. Hoy no es posible realizar pedido');
-    const manualItems = [...document.querySelectorAll('.mayoreo-row')].map((r) => ({
-      name: r.querySelector('.m-name').value.trim(), qty: Number(r.querySelector('.m-qty').value) || 1,
-      unitLabel: r.querySelector('.m-unit').value })).filter((i) => i.name);
+    const manualItems = collectMayoreoItems();
     if (!manualItems.length) throw new Error('Agrega al menos una flor');
     const dateVal = $('#mayoreo-date').value || undefined;
     // Jueves a domingo: hay que preguntar para qué día necesitan su flor.
