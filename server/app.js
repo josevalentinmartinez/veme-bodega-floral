@@ -714,11 +714,26 @@ app.get('/api/purchase-list', A.requireOwner, asyncH(async (req, res) => res.jso
 app.post('/api/purchase-list/owner-item', A.requireOwner, asyncH(async (req, res) => {
   const { flowerName, qty, unitLabel } = req.body || {};
   if (!flowerName || !qty) return res.status(400).json({ error: 'Flor y cantidad obligatorias' });
-  const { rows } = await pool.query(
-    'INSERT INTO owner_purchase_items (flower_name, qty, unit_label) VALUES ($1,$2,$3) RETURNING *',
-    [flowerName, qty, unitLabel || 'paquete']
-  );
-  res.json({ item: rows[0] });
+  const unit = unitLabel || 'paquete';
+  const name = String(flowerName).trim();
+  // Si VeMe ya tiene esa flor en la lista, la cantidad se suma a la fila
+  // que ya está (mismo nombre sin importar mayúsculas/acentos y misma unidad),
+  // en vez de crear una fila duplicada.
+  const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  const all = await pool.query('SELECT * FROM owner_purchase_items ORDER BY id');
+  const hit = all.rows.find((r) => norm(r.flower_name) === norm(name) && (r.unit_label || 'paquete') === unit);
+  let item;
+  if (hit) {
+    const upd = await pool.query('UPDATE owner_purchase_items SET qty = qty + $1 WHERE id = $2 RETURNING *', [qty, hit.id]);
+    item = upd.rows[0];
+  } else {
+    const ins = await pool.query(
+      'INSERT INTO owner_purchase_items (flower_name, qty, unit_label) VALUES ($1,$2,$3) RETURNING *',
+      [name, qty, unit]
+    );
+    item = ins.rows[0];
+  }
+  res.json({ item });
 }));
 app.delete('/api/purchase-list/owner-item/:id', A.requireOwner, asyncH(async (req, res) => {
   await pool.query('DELETE FROM owner_purchase_items WHERE id = $1', [req.params.id]);
