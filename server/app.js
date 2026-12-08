@@ -195,7 +195,7 @@ app.patch('/api/clients/floreria', A.requireClient, asyncH(async (req, res) => {
 // ---------- catalog ----------
 app.get('/api/flowers', asyncH(async (req, res) => {
   const { rows } = await pool.query(
-    'SELECT id, name, presentation, unit_label, mayoreo_price, menudeo_price, min_mayoreo_qty, available_mayoreo, available_menudeo, photo_url FROM flowers WHERE active ORDER BY sort_order, id'
+    'SELECT id, name, presentation, unit_label, mayoreo_price, menudeo_price, min_mayoreo_qty, available_mayoreo, available_menudeo, photo_url, aliases, show_in_catalog FROM flowers WHERE active ORDER BY sort_order, id'
   );
   res.json({ flowers: rows });
 }));
@@ -211,20 +211,21 @@ app.post('/api/flowers', A.requireOwner, asyncH(async (req, res) => {
   if (f.id) {
     const { rows } = await pool.query(
       `UPDATE flowers SET name=$1, presentation=$2, unit_label=$3, mayoreo_price=$4, menudeo_price=$5,
-       min_mayoreo_qty=$6, available_mayoreo=$7, available_menudeo=$8, active=$9, sort_order=$10, photo_url=$11
-       WHERE id=$12 RETURNING *`,
+       min_mayoreo_qty=$6, available_mayoreo=$7, available_menudeo=$8, active=$9, sort_order=$10, photo_url=$11,
+       aliases=$12, show_in_catalog=$13
+       WHERE id=$14 RETURNING *`,
       [f.name, f.presentation || '', f.unitLabel || 'paquete', f.mayoreoPrice ?? null, f.menudeoPrice ?? null,
        f.minMayoreoQty || 10, f.availableMayoreo !== false, f.availableMenudeo !== false,
-       f.active !== false, f.sortOrder || 0, f.photoUrl || '', f.id]
+       f.active !== false, f.sortOrder || 0, f.photoUrl || '', f.aliases || '', f.showInCatalog !== false, f.id]
     );
     return res.json({ flower: rows[0] });
   }
   const { rows } = await pool.query(
     `INSERT INTO flowers (name, presentation, unit_label, mayoreo_price, menudeo_price, min_mayoreo_qty,
-     available_mayoreo, available_menudeo, sort_order, photo_url)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
+     available_mayoreo, available_menudeo, sort_order, photo_url, aliases, show_in_catalog)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
     [f.name, f.presentation || '', f.unitLabel || 'paquete', f.mayoreoPrice ?? null, f.menudeoPrice ?? null,
-     f.minMayoreoQty || 10, f.availableMayoreo !== false, f.availableMenudeo !== false, f.sortOrder || 0, f.photoUrl || '']
+     f.minMayoreoQty || 10, f.availableMayoreo !== false, f.availableMenudeo !== false, f.sortOrder || 0, f.photoUrl || '', f.aliases || '', f.showInCatalog !== false]
   );
   res.json({ flower: rows[0] });
 }));

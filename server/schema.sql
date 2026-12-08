@@ -66,6 +66,12 @@ CREATE TABLE IF NOT EXISTS flowers (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Catálogo de mayoreo (Tengo Florería): aliases para sugerencias
+-- ("margarita morada" → Anat, "manzanilla" → Santamaría, "leticia" → Estatice)
+-- y show_in_catalog para ocultar flores del catálogo (Margarita, Girasol genérico).
+ALTER TABLE flowers ADD COLUMN IF NOT EXISTS aliases TEXT NOT NULL DEFAULT '';
+ALTER TABLE flowers ADD COLUMN IF NOT EXISTS show_in_catalog BOOLEAN NOT NULL DEFAULT TRUE;
+
 -- Gallery ramos, grouped by section (Ramos de rosas, Ramos de gerberas,
 -- Ramos mixtos, Arreglos, Centros de mesa, Ramos XV años, Ramos p/ boda,
 -- Arreglos de templo). Photos are the owner's real photos, bundled in
@@ -246,6 +252,89 @@ WHERE NOT EXISTS (SELECT 1 FROM flowers WHERE name = 'Girasol');
 UPDATE flowers SET presentation = 'Manojo fresco', unit_label = 'manojo' WHERE name = 'Margarita' AND presentation = '';
 UPDATE flowers SET presentation = 'Tallo grande, recién cortado', unit_label = 'paquete' WHERE name = 'Girasol' AND presentation = '';
 
+-- Catálogo de mayoreo (Tengo Florería): fotos que mandó el dueño, en orden
+-- alfabético. Sin precios: la bodega los pone en la nota. Anat se sugiere
+-- cuando escriben "margarita morada"; Santamaría cuando escriben
+-- "manzanilla"; Estatice cuando escriben "leticia".
+INSERT INTO flowers (name, presentation, unit_label, mayoreo_price, menudeo_price, sort_order, photo_url, aliases)
+SELECT 'Anat', '', 'paquete', NULL, NULL, 1, '/gallery/anat.jpg', 'margarita morada'
+WHERE NOT EXISTS (SELECT 1 FROM flowers WHERE name = 'Anat');
+INSERT INTO flowers (name, presentation, unit_label, mayoreo_price, menudeo_price, sort_order, photo_url, aliases)
+SELECT 'Astromelia', '', 'paquete', NULL, NULL, 2, '/gallery/astromelia.jpg', ''
+WHERE NOT EXISTS (SELECT 1 FROM flowers WHERE name = 'Astromelia');
+INSERT INTO flowers (name, presentation, unit_label, mayoreo_price, menudeo_price, sort_order, photo_url, aliases)
+SELECT 'Chena', '', 'paquete', NULL, NULL, 3, '/gallery/chena.jpg', ''
+WHERE NOT EXISTS (SELECT 1 FROM flowers WHERE name = 'Chena');
+INSERT INTO flowers (name, presentation, unit_label, mayoreo_price, menudeo_price, sort_order, photo_url, aliases)
+SELECT 'Clavel rosa', '', 'paquete', NULL, NULL, 4, '/gallery/clavel-rosa.jpg', ''
+WHERE NOT EXISTS (SELECT 1 FROM flowers WHERE name = 'Clavel rosa');
+INSERT INTO flowers (name, presentation, unit_label, mayoreo_price, menudeo_price, sort_order, photo_url, aliases)
+SELECT 'Codorniz', '', 'paquete', NULL, NULL, 5, '/gallery/codorniz.jpg', ''
+WHERE NOT EXISTS (SELECT 1 FROM flowers WHERE name = 'Codorniz');
+INSERT INTO flowers (name, presentation, unit_label, mayoreo_price, menudeo_price, sort_order, photo_url, aliases)
+SELECT 'Estatice', '', 'paquete', NULL, NULL, 6, '/gallery/estatice.jpg', 'leticia'
+WHERE NOT EXISTS (SELECT 1 FROM flowers WHERE name = 'Estatice');
+INSERT INTO flowers (name, presentation, unit_label, mayoreo_price, menudeo_price, sort_order, photo_url, aliases)
+SELECT 'Gerbera surtida', '', 'paquete', NULL, NULL, 7, '/gallery/gerbera-surtida.jpg', ''
+WHERE NOT EXISTS (SELECT 1 FROM flowers WHERE name = 'Gerbera surtida');
+INSERT INTO flowers (name, presentation, unit_label, mayoreo_price, menudeo_price, sort_order, photo_url, aliases)
+SELECT 'Girasol full sun', '', 'paquete', NULL, NULL, 8, '/gallery/girasol-full-sun.jpg', ''
+WHERE NOT EXISTS (SELECT 1 FROM flowers WHERE name = 'Girasol full sun');
+INSERT INTO flowers (name, presentation, unit_label, mayoreo_price, menudeo_price, sort_order, photo_url, aliases)
+SELECT 'Girasol Vicent', '', 'paquete', NULL, NULL, 9, '/gallery/girasol-vicent.jpg', ''
+WHERE NOT EXISTS (SELECT 1 FROM flowers WHERE name = 'Girasol Vicent');
+INSERT INTO flowers (name, presentation, unit_label, mayoreo_price, menudeo_price, sort_order, photo_url, aliases)
+SELECT 'Gypsophila', '', 'paquete', NULL, NULL, 10, '/gallery/gypsophila.jpg', ''
+WHERE NOT EXISTS (SELECT 1 FROM flowers WHERE name = 'Gypsophila');
+INSERT INTO flowers (name, presentation, unit_label, mayoreo_price, menudeo_price, sort_order, photo_url, aliases)
+SELECT 'Licianthus lila', '', 'paquete', NULL, NULL, 11, '/gallery/licianthus-lila.jpg', ''
+WHERE NOT EXISTS (SELECT 1 FROM flowers WHERE name = 'Licianthus lila');
+INSERT INTO flowers (name, presentation, unit_label, mayoreo_price, menudeo_price, sort_order, photo_url, aliases)
+SELECT 'Licianthus picote morado', '', 'paquete', NULL, NULL, 12, '/gallery/licianthus-picote-morado.jpg', ''
+WHERE NOT EXISTS (SELECT 1 FROM flowers WHERE name = 'Licianthus picote morado');
+INSERT INTO flowers (name, presentation, unit_label, mayoreo_price, menudeo_price, sort_order, photo_url, aliases)
+SELECT 'Licianthus picote rosa', '', 'paquete', NULL, NULL, 13, '/gallery/licianthus-picote-rosa.jpg', ''
+WHERE NOT EXISTS (SELECT 1 FROM flowers WHERE name = 'Licianthus picote rosa');
+INSERT INTO flowers (name, presentation, unit_label, mayoreo_price, menudeo_price, sort_order, photo_url, aliases)
+SELECT 'Licianthus verde', '', 'paquete', NULL, NULL, 14, '/gallery/licianthus-verde.jpg', ''
+WHERE NOT EXISTS (SELECT 1 FROM flowers WHERE name = 'Licianthus verde');
+INSERT INTO flowers (name, presentation, unit_label, mayoreo_price, menudeo_price, sort_order, photo_url, aliases)
+SELECT 'Maximoto', '', 'paquete', NULL, NULL, 15, '/gallery/maximoto.jpg', ''
+WHERE NOT EXISTS (SELECT 1 FROM flowers WHERE name = 'Maximoto');
+INSERT INTO flowers (name, presentation, unit_label, mayoreo_price, menudeo_price, sort_order, photo_url, aliases)
+SELECT 'Mini gerbera rosita', '', 'docena', NULL, NULL, 16, '/gallery/mini-gerbera-rosita.jpg', ''
+WHERE NOT EXISTS (SELECT 1 FROM flowers WHERE name = 'Mini gerbera rosita');
+INSERT INTO flowers (name, presentation, unit_label, mayoreo_price, menudeo_price, sort_order, photo_url, aliases)
+SELECT 'Mini rosa rosita', '', 'paquete', NULL, NULL, 17, '/gallery/mini-rosa-rosita.jpg', ''
+WHERE NOT EXISTS (SELECT 1 FROM flowers WHERE name = 'Mini rosa rosita');
+INSERT INTO flowers (name, presentation, unit_label, mayoreo_price, menudeo_price, sort_order, photo_url, aliases)
+SELECT 'Moneda', '', 'paquete', NULL, NULL, 18, '/gallery/moneda.jpg', ''
+WHERE NOT EXISTS (SELECT 1 FROM flowers WHERE name = 'Moneda');
+INSERT INTO flowers (name, presentation, unit_label, mayoreo_price, menudeo_price, sort_order, photo_url, aliases)
+SELECT 'Perritos blancos', '', 'paquete', NULL, NULL, 19, '/gallery/perritos-blancos.jpg', ''
+WHERE NOT EXISTS (SELECT 1 FROM flowers WHERE name = 'Perritos blancos');
+INSERT INTO flowers (name, presentation, unit_label, mayoreo_price, menudeo_price, sort_order, photo_url, aliases)
+SELECT 'Rado', '', 'paquete', NULL, NULL, 20, '/gallery/rado.jpg', ''
+WHERE NOT EXISTS (SELECT 1 FROM flowers WHERE name = 'Rado');
+INSERT INTO flowers (name, presentation, unit_label, mayoreo_price, menudeo_price, sort_order, photo_url, aliases)
+SELECT 'Rosa inglesa rosa', '', 'paquete', NULL, NULL, 21, '/gallery/rosa-inglesa-rosa.jpg', ''
+WHERE NOT EXISTS (SELECT 1 FROM flowers WHERE name = 'Rosa inglesa rosa');
+INSERT INTO flowers (name, presentation, unit_label, mayoreo_price, menudeo_price, sort_order, photo_url, aliases)
+SELECT 'Rosa roja grande', '', 'paquete', NULL, NULL, 22, '/gallery/rosa-roja-grande.jpg', ''
+WHERE NOT EXISTS (SELECT 1 FROM flowers WHERE name = 'Rosa roja grande');
+INSERT INTO flowers (name, presentation, unit_label, mayoreo_price, menudeo_price, sort_order, photo_url, aliases)
+SELECT 'Rosas blancas grandes', '', 'paquete', NULL, NULL, 23, '/gallery/rosas-blancas-grandes.jpg', ''
+WHERE NOT EXISTS (SELECT 1 FROM flowers WHERE name = 'Rosas blancas grandes');
+INSERT INTO flowers (name, presentation, unit_label, mayoreo_price, menudeo_price, sort_order, photo_url, aliases)
+SELECT 'Rosas rojas chicas', '', 'paquete', NULL, NULL, 24, '/gallery/rosas-rojas-chicas.jpg', ''
+WHERE NOT EXISTS (SELECT 1 FROM flowers WHERE name = 'Rosas rojas chicas');
+INSERT INTO flowers (name, presentation, unit_label, mayoreo_price, menudeo_price, sort_order, photo_url, aliases)
+SELECT 'Santamaría', '', 'paquete', NULL, NULL, 25, '/gallery/santa-maria.jpg', 'manzanilla'
+WHERE NOT EXISTS (SELECT 1 FROM flowers WHERE name = 'Santamaría');
+INSERT INTO flowers (name, presentation, unit_label, mayoreo_price, menudeo_price, sort_order, photo_url, aliases)
+SELECT 'Solidago', '', 'paquete', NULL, NULL, 26, '/gallery/solidago.jpg', ''
+WHERE NOT EXISTS (SELECT 1 FROM flowers WHERE name = 'Solidago');
+
 -- Seed gallery with the real photos from the original Muse app
 -- (ramo-01..13, centro-01..05, in public/gallery/). Titles match the
 -- original gallery exactly. UPDATEs run FIRST so the live database's
@@ -317,5 +406,9 @@ FROM (VALUES
 WHERE NOT EXISTS (SELECT 1 FROM gallery_items WHERE section = v.section AND title = v.title);
 
 -- Catalog flowers use the owner's own photos, as in the original app.
-UPDATE flowers SET photo_url = '/gallery/margaritas.jpg' WHERE name = 'Margarita' AND (photo_url IS NULL OR photo_url = '');
+-- La foto margaritas.jpg ES Santamaría, no Margarita: quitarle esa foto a Margarita.
+UPDATE flowers SET photo_url = '' WHERE name = 'Margarita' AND photo_url = '/gallery/margaritas.jpg';
+-- Margarita y el Girasol genérico no salen en el catálogo de mayoreo
+-- (quedan Girasol full sun y Girasol Vicent, las que mandó el dueño).
+UPDATE flowers SET show_in_catalog = FALSE WHERE name IN ('Margarita', 'Girasol');
 UPDATE flowers SET photo_url = '/gallery/girasoles.jpg' WHERE name = 'Girasol' AND (photo_url IS NULL OR photo_url = '');
