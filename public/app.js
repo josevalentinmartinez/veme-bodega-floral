@@ -260,7 +260,9 @@ function suggestFlowers(q) {
 // Bodega (#mmo-catalog) y Personal (#smmo-catalog).
 const mmoCatalogQty = {}; // Bodega (dueño)
 const smmoCatalogQty = {}; // Personal (staff)
-function renderCatalogGrid(box, qty) {
+const listaCatalogQty = {}; // Lista de compra → Flores de VeMe
+let listaCatalogOpen = false;
+function renderCatalogGrid(box, qty, onAdd) {
   if (!box) return;
   if (!catalogFlowers.length) { box.innerHTML = ''; return; }
   box.innerHTML = `<div class="mayoreo-catalog">` + catalogFlowers.map((f) => {
@@ -273,16 +275,17 @@ function renderCatalogGrid(box, qty) {
         <button type="button" data-id="${f.id}" data-d="-1" aria-label="Quitar uno">−</button>
         <b>${q}</b>
         <button type="button" data-id="${f.id}" data-d="1" aria-label="Agregar uno">+</button>
-      </div></div>`;
+      </div>${onAdd ? `<button type="button" class="ghost cat-add" data-id="${f.id}">Agregar a lista de compra</button>` : ''}</div>`;
   }).join('') + `</div>`;
   box.querySelectorAll('.stepper button').forEach((b) => {
     b.onclick = () => {
       const id = Number(b.dataset.id);
       qty[id] = Math.max(0, (qty[id] || 0) + Number(b.dataset.d));
-      renderCatalogGrid(box, qty);
+      renderCatalogGrid(box, qty, onAdd);
       if (box.id === 'mayoreo-catalog') updateMayoreoCount();
     };
   });
+  if (onAdd) box.querySelectorAll('.cat-add').forEach((b) => { b.onclick = () => onAdd(Number(b.dataset.id)); });
 }
 function renderMayoreoCatalog() { renderCatalogGrid($('#mayoreo-catalog'), catalogQty); }
 function manualCatalogQty(prefix) {
@@ -301,6 +304,27 @@ window.toggleManualCatalog = (prefix) => {
   box.style.display = open ? '' : 'none';
   if (btn) btn.textContent = open ? '🌸 Ocultar catálogo' : '🌸 Ver catálogo';
   if (open) renderManualCatalog(prefix);
+};
+// Catálogo dentro de Lista de compra → Flores de VeMe: cada flor tiene su
+// botón "Agregar a lista de compra" y aparece abajo, en Flores de VeMe.
+function renderListaCatalog() {
+  renderCatalogGrid($('#lista-catalog'), listaCatalogQty, async (id) => {
+    const f = catalogFlowers.find((x) => x.id === id);
+    if (!f) return;
+    const q = listaCatalogQty[id] || 0;
+    await apiOwner('/api/purchase-list/owner-item', { body: { flowerName: f.name, qty: q > 0 ? q : 1, unitLabel: f.unit_label || 'paquete' } });
+    listaCatalogQty[id] = 0;
+    renderOwnerView('lista');
+  });
+}
+window.toggleListaCatalog = () => {
+  listaCatalogOpen = !listaCatalogOpen;
+  const box = document.getElementById('lista-catalog');
+  const btn = document.getElementById('lista-catalog-btn');
+  if (!box) return;
+  box.style.display = listaCatalogOpen ? '' : 'none';
+  if (btn) btn.textContent = listaCatalogOpen ? '🌸 Ocultar catálogo' : '🌸 Ver catálogo';
+  if (listaCatalogOpen) renderListaCatalog();
 };
 // Junta lo elegido en el catálogo con las filas escritas a mano; si una flor
 // se repite con la misma unidad, se suma la cantidad.
@@ -1003,11 +1027,14 @@ async function renderOwnerView(view) {
       box.innerHTML = `<div class="row"><h3 style="margin:0">Lista de compra</h3><button class="ghost" onclick="printLista()">🖨️ Imprimir</button></div><table><tr><th>Flor</th><th>Cantidad</th><th>Pedidos</th></tr>
         ${l.items.map((i) => `<tr><td>${esc(i.label)}</td><td>${fmtQty(i.qty)} ${esc(i.unit_label)}</td><td>${i.orders}</td></tr>`).join('')}</table>
         <h3>Flores de VeMe</h3>${l.vemeItems.map((i) => `<div>${fmtQty(i.qty)} ${esc(i.flower_name)} (${esc(i.unit_label)}) <button class="ghost" onclick="delVemeItem(${i.id})">Quitar</button></div>`).join('')}
-        <div class="row"><input id="veme-name" placeholder="Flor" style="max-width:180px"><input id="veme-qty" type="number" value="1" style="max-width:90px"><button class="ghost" id="btn-add-veme">Agregar flor de VeMe</button></div>`;
+        <div class="row"><input id="veme-name" placeholder="Flor" style="max-width:180px"><input id="veme-qty" type="number" value="1" style="max-width:90px"><button class="ghost" id="btn-add-veme">Agregar flor de VeMe</button></div>
+        <div class="row"><button class="ghost" id="lista-catalog-btn" type="button" onclick="toggleListaCatalog()">🌸 Ver catálogo</button></div>
+        <div id="lista-catalog" style="display:none"></div>`;
       $('#btn-add-veme').onclick = async () => {
         await apiOwner('/api/purchase-list/owner-item', { body: { flowerName: $('#veme-name').value, qty: Number($('#veme-qty').value) } });
         renderOwnerView('lista');
       };
+      if (listaCatalogOpen) { const lb = $('#lista-catalog'); if (lb) { lb.style.display = ''; const lbtn = $('#lista-catalog-btn'); if (lbtn) lbtn.textContent = '🌸 Ocultar catálogo'; renderListaCatalog(); } }
     } else if (view === 'catalogo') {
       const { flowers: fl } = await apiOwner('/api/flowers/admin');
       box.innerHTML = `<h3>Catálogo y precios</h3><p class="muted">Los precios solo se ven aquí, en la bodega. En la página no se muestra ningún catálogo: todo se cotiza por mensaje y la nota lleva los precios finales.</p>` + fl.map((f) => `<div class="card"><b>${esc(f.name)}</b> — mayoreo $${f.mayoreo_price ?? '—'} · menudeo $${f.menudeo_price ?? '—'}

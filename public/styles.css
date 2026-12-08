@@ -311,6 +311,7 @@ footer { text-align: center; color: var(--dim); padding: 18px; font-size: .9rem;
 .stepper { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 6px; }
 .stepper button { width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 1rem; font-weight: 800; cursor: pointer; line-height: 1; }
 .stepper b { min-width: 20px; text-align: center; font-size: .95rem; }
+.cat-card .cat-add { width: 100%; margin-top: 8px; }
 .suggest-wrap { position: relative; display: inline-block; }
 .flower-suggest { position: absolute; top: 100%; left: 0; right: 0; z-index: 30; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 6px 18px rgba(0,0,0,.15); margin-top: 3px; overflow: hidden; min-width: 200px; }
 .flower-suggest button { display: block; width: 100%; text-align: left; padding: 9px 10px; background: none; border: 0; color: var(--text); cursor: pointer; font-size: .9rem; }
