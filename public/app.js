@@ -917,6 +917,7 @@ async function renderOwnerView(view) {
         const chip = o.channel ? ` · <span class="chip">${o.kind === 'mayoreo' ? 'Manual mayoreo' : 'Manual'} · ${esc(o.channel)}</span>` : '';
         return `<div class="card"><b>#${o.id}</b> · ${kindLabel(o.kind)} · ${esc(o.status)}${chip}${fmtTime(o.delivery_datetime) ? ` · <span class="chip">⏰ ${esc(fmtTime(o.delivery_datetime))}</span>` : ''} · ${esc(who)} · ${esc(o.clientPhone || o.client?.phone || '')}
         <div class="muted">${o.items.map((i) => `${fmtQty(i.qty)} ${esc(i.label)}`).join(' · ') || esc(o.description || '')}</div>
+        ${o.noteLines && o.noteLines.length ? `<div class="muted">Nota: ${o.noteLines.map((l) => `${fmtQty(l.qty)} × ${esc(l.label)} $${Number(l.unit_price).toFixed(2)}`).join(' · ')} · <b>Total: $${o.noteLines.reduce((s, l) => s + l.qty * l.unit_price, 0).toFixed(2)}</b></div>` : '<div class="muted">Nota con precios: por confirmar.</div>'}
         <div class="muted">Entrega: ${fmtDateTime(o.delivery_datetime || o.delivery_date)} · ${esc(o.delivery_address || '')} · Recibe: ${esc(o.recipient_name || '')}</div>
         ${o.ramoPhoto ? `<img src="${esc(o.ramoPhoto)}" class="order-photo" alt="Ramo del pedido">` : ''}
         <div class="order-photos" id="photos-own-${o.id}"></div>
@@ -924,7 +925,7 @@ async function renderOwnerView(view) {
         ${o.channel && o.registered_by ? `<div class="muted">Registrado por: ${esc(o.registered_by)}</div>` : ''}
         <div class="row"><select id="st-${o.id}">${['nuevo', 'confirmado', 'en_preparacion', 'listo', 'entregado', 'cancelado'].map((s) => `<option ${s === o.status ? 'selected' : ''}>${s}</option>`).join('')}</select>
         <button class="ghost" onclick="setStatus(${o.id})">Cambiar estatus</button>
-        <button class="ghost" onclick="editNota(${o.id})">Nota / precios</button>${waButton(o.clientPhone || o.client?.phone, waOrderText(o, who))}${o.editable ? ` <button class="ghost" onclick="editManualOrder(${o.id},'own')">Editar</button>` : ''}</div>
+        <button class="ghost" onclick="editNota(${o.id})">Nota / precios</button>${o.noteLines && o.noteLines.length ? ` <button class="ghost" onclick="printNotaOwner(${o.id})">🖨️ Imprimir nota</button>` : ''}${waButton(o.clientPhone || o.client?.phone, waOrderText(o, who))}${o.editable ? ` <button class="ghost" onclick="editManualOrder(${o.id},'own')">Editar</button>` : ''}</div>
         <div id="nota-edit-${o.id}"></div>
         <div id="edit-own-${o.id}"></div></div>`;
       } catch (e) { console.error('No se pudo mostrar el pedido #' + (o && o.id), e); return `<div class="card"><b>#${o && o.id}</b> · No se pudo mostrar este pedido.</div>`; } };
@@ -1001,6 +1002,7 @@ async function renderOwnerView(view) {
           : esc(o.status);
         return `<div class="card"><b>#${o.id}</b> · ${kindLabel(o.kind)} · ${stateText} · ${esc(o.client?.shop_name || o.client?.name || '')}${o.channel && o.registered_by ? ` · Registrado por: ${esc(o.registered_by)}` : ''}${fmtTime(o.delivery_datetime) ? ` · <span class="chip">⏰ ${esc(fmtTime(o.delivery_datetime))}</span>` : ''}
         <div class="muted">Entrega: ${fmtDateTime(o.delivery_datetime || o.delivery_date)}</div>
+        ${o.noteLines && o.noteLines.length ? `<div class="muted">Nota: ${o.noteLines.map((l) => `${fmtQty(l.qty)} × ${esc(l.label)} $${Number(l.unit_price).toFixed(2)}`).join(' · ')} · <b>Total: $${o.noteLines.reduce((s, l) => s + l.qty * l.unit_price, 0).toFixed(2)}</b></div>` : ''}
         <div class="row"><select id="st-${o.id}">${['nuevo', 'confirmado', 'en_preparacion', 'listo', 'entregado', 'cancelado'].map((s) => `<option ${s === o.status ? 'selected' : ''}>${s}</option>`).join('')}</select>
         <button class="ghost" onclick="setStatus(${o.id},'historial')">Cambiar estatus</button>${o.noteLines && o.noteLines.length ? `<button class="ghost" onclick="printNotaOwner(${o.id})">🖨️ Imprimir nota</button>` : ''}</div></div>`;
       }).join('') || '<p class="muted">Sin entregas aún.</p>');
@@ -1343,7 +1345,13 @@ window.saveManualEdit = async (id, kind, prefix) => {
 };
 window.editNota = async (id) => {
   const box = document.getElementById('nota-edit-' + id);
-  box.innerHTML = `<textarea id="nota-lines-${id}" rows="3" placeholder="Una línea por renglón: cantidad, flor, precio — ej. 50, Rosas, 9"></textarea>
+  // La nota guardada se carga en el cuadro para verla y corregirla: antes
+  // siempre abría vacío y no se veía lo ya guardado.
+  const o = orderById[id];
+  const saved = (o && o.noteLines && o.noteLines.length)
+    ? o.noteLines.map((l) => `${l.qty}, ${l.label}, ${l.unit_price}`).join('\n')
+    : '';
+  box.innerHTML = `<textarea id="nota-lines-${id}" rows="3" placeholder="Una línea por renglón: cantidad, flor, precio — ej. 50, Rosas, 9">${esc(saved)}</textarea>
     <div class="row"><button class="ghost" onclick="saveNota(${id},false)">Guardar nota</button>
     <button class="primary" onclick="saveNota(${id},true)">Guardar y enviar al cliente</button>
     <button class="ghost" onclick="printNotaOwner(${id})">Imprimir nota</button></div>`;
