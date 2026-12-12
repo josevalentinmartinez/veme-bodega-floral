@@ -722,11 +722,19 @@ async function computePurchaseList() {
   // (menudeo y arreglos) se hacen en la bodega con la flor que ya hay,
   // así que no salen aquí. Si hace falta flor para un ramo, el dueño la
   // agrega con el botón de flor de VeMe y sale en "Flores de VeMe".
+  // Si el dueño borró la lista anterior ("Borrar lista anterior" borra
+  // TODO), solo salen los pedidos creados después de ese borrado: la
+  // lista empieza de cero. Los pedidos no se borran, siguen en Pedidos
+  // y en Repartición; solo dejan de salir en la Lista de compra.
+  const cleared = await pool.query("SELECT value FROM settings WHERE key = 'purchase_list_cleared_at'");
+  const clearedAt = cleared.rows[0] ? cleared.rows[0].value : null;
   const { rows } = await pool.query(
     `SELECT oi.label, oi.unit_label, SUM(oi.qty) AS qty, COUNT(DISTINCT oi.order_id) AS orders
      FROM order_items oi JOIN orders o ON o.id = oi.order_id
      WHERE o.status NOT IN ('entregado','cancelado','devuelto') AND o.kind = 'mayoreo'
-     GROUP BY oi.label, oi.unit_label ORDER BY oi.label`
+       AND ($1::timestamptz IS NULL OR o.created_at > $1::timestamptz)
+     GROUP BY oi.label, oi.unit_label ORDER BY oi.label`,
+    [clearedAt]
   );
   const veme = await pool.query('SELECT * FROM owner_purchase_items ORDER BY id');
   // Una sola fila por flor, no importa de quién sea: se juntan lo de los
@@ -776,6 +784,18 @@ app.post('/api/purchase-list/owner-item', A.requireOwner, asyncH(async (req, res
 app.delete('/api/purchase-list/owner-item/:id', A.requireOwner, asyncH(async (req, res) => {
   await pool.query('DELETE FROM owner_purchase_items WHERE id = $1', [req.params.id]);
   res.json({ ok: true });
+}));
+// Borra TODO de la Lista de compra, para empezar la lista nueva desde
+// cero: se quitan las Flores de VeMe y también las flores de los
+// pedidos de clientes que salían en la lista (se guarda la hora del
+// borrado y solo salen pedidos creados después). Los pedidos en sí no
+// se borran: siguen en Pedidos y en Repartición.
+app.delete('/api/purchase-list/owner-items', A.requireOwner, asyncH(async (req, res) => {
+  const r = await pool.query('DELETE FROM owner_purchase_items');
+  await pool.query(
+    "INSERT INTO settings (key, value) VALUES ('purchase_list_cleared_at', now()::text) ON CONFLICT (key) DO UPDATE SET value = now()::text"
+  );
+  res.json({ ok: true, deleted: r.rowCount });
 }));
 
 app.get('/api/distribution', A.requireOwner, asyncH(async (req, res) => {
