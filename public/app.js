@@ -962,8 +962,10 @@ async function renderOwnerView(view) {
         <input id="mo-phone" type="tel" placeholder="Teléfono / WhatsApp (opcional)" style="max-width:190px">
         <select id="mo-channel" style="max-width:160px"><option>Messenger</option><option>WhatsApp</option><option>Tienda</option><option>Otro</option></select></div>
         <div class="row"><input id="mo-product" placeholder="Producto / descripción (ej. Ramo de 50 rosas)" style="flex:1;min-width:220px"></div>
-        <div class="row"><input id="mo-ramo" type="number" min="0" step="0.01" placeholder="Precio del ramo ($)" style="max-width:170px">
-        <input id="mo-delivery" type="number" min="0" step="0.01" placeholder="Costo de envío ($)" value="0" style="max-width:170px">
+        <div class="row"><input id="mo-qty" type="number" min="1" step="1" value="1" placeholder="Cantidad de arreglos" title="Cantidad de arreglos o ramos" style="max-width:150px">
+        <input id="mo-ramo" type="number" min="0" step="0.01" placeholder="Precio unitario ($)" style="max-width:170px">
+        <input id="mo-subtotal" type="number" placeholder="Total arreglos ($)" title="Total de los arreglos (cantidad × precio unitario)" readonly style="max-width:170px"></div>
+        <div class="row"><input id="mo-delivery" type="number" min="0" step="0.01" placeholder="Costo de envío ($)" value="0" style="max-width:170px">
         <input id="mo-total" type="number" placeholder="Total ($)" readonly style="max-width:170px"></div>
         <div class="row"><input id="mo-date" type="date" style="max-width:180px">
         <input id="mo-time" type="time" placeholder="Hora de entrega" style="max-width:140px" title="Hora de entrega (opcional)">
@@ -988,8 +990,8 @@ async function renderOwnerView(view) {
         <div id="mmo-msg" class="muted"></div></div>
         <div id="mo-msg" class="muted"></div></div>
         <h3>Mayoreo · Tengo Florería</h3>${mayHtml}<h3>Menudeo y arreglos</h3>${menHtml}`;
-      const calcMoTotal = () => { const t = document.getElementById('mo-total'); if (t) t.value = ((Number($('#mo-ramo').value) || 0) + (Number($('#mo-delivery').value) || 0)).toFixed(2); };
-      $('#mo-ramo').oninput = calcMoTotal; $('#mo-delivery').oninput = calcMoTotal; calcMoTotal();
+      const calcMoTotal = () => { const sub = (Math.max(1, Math.floor(Number($('#mo-qty').value)) || 1)) * (Number($('#mo-ramo').value) || 0); const st = document.getElementById('mo-subtotal'); if (st) st.value = sub.toFixed(2); const t = document.getElementById('mo-total'); if (t) t.value = (sub + (Number($('#mo-delivery').value) || 0)).toFixed(2); };
+      $('#mo-qty').oninput = calcMoTotal; $('#mo-ramo').oninput = calcMoTotal; $('#mo-delivery').oninput = calcMoTotal; calcMoTotal();
       orders.forEach((o) => loadOwnerOrderPhotos(o));
     } else if (view === 'historial') {
       const { orders: rawDelivered } = await apiOwner('/api/orders/delivered');
@@ -1115,6 +1117,7 @@ window.submitManualOrder = async () => {
       clientPhone: ($('#mo-phone').value || '').trim(),
       channel: $('#mo-channel').value,
       product: $('#mo-product').value.trim(),
+      quantity: Math.max(1, Math.floor(Number($('#mo-qty').value)) || 1),
       ramoAmount: Number($('#mo-ramo').value) || 0,
       deliveryAmount: Number($('#mo-delivery').value) || 0,
       deliveryDate: moDate,
@@ -1141,6 +1144,7 @@ window.submitStaffManualOrder = async () => {
       clientPhone: ($('#smo-phone').value || '').trim(),
       channel: $('#smo-channel').value,
       product: $('#smo-product').value.trim(),
+      quantity: Math.max(1, Math.floor(Number($('#smo-qty').value)) || 1),
       ramoAmount: Number($('#smo-ramo').value) || 0,
       deliveryAmount: Number($('#smo-delivery').value) || 0,
       deliveryDate: smoDate,
@@ -1277,8 +1281,11 @@ function manualEditFormHtml(o, prefix, where) {
     const envio = (o.noteLines || []).find((l) => l.label === 'Envío a domicilio');
     return head + `
     <div class="row"><input id="${prefix}-product" value="${esc(o.description || '')}" placeholder="Producto / descripción" style="flex:1;min-width:220px"></div>
-    <div class="row"><input id="${prefix}-ramo" type="number" min="0" step="0.01" placeholder="Precio del ramo ($)" value="${ramo ? ramo.unit_price : ''}" style="max-width:170px">
-    <input id="${prefix}-delivery" type="number" min="0" step="0.01" placeholder="Costo de envío ($)" value="${envio ? envio.unit_price : 0}" style="max-width:170px"></div>
+    <div class="row"><input id="${prefix}-qty" type="number" min="1" step="1" value="${ramo ? ramo.qty : 1}" placeholder="Cantidad de arreglos" title="Cantidad de arreglos o ramos" style="max-width:150px">
+    <input id="${prefix}-ramo" type="number" min="0" step="0.01" placeholder="Precio unitario ($)" value="${ramo ? ramo.unit_price : ''}" style="max-width:170px">
+    <input id="${prefix}-subtotal" type="number" placeholder="Total arreglos ($)" title="Total de los arreglos (cantidad × precio unitario)" readonly style="max-width:170px"></div>
+    <div class="row"><input id="${prefix}-delivery" type="number" min="0" step="0.01" placeholder="Costo de envío ($)" value="${envio ? envio.unit_price : 0}" style="max-width:170px">
+    <input id="${prefix}-total" type="number" placeholder="Total ($)" readonly style="max-width:170px"></div>
     <div class="row"><input id="${prefix}-date" type="date" value="${esc(o.delivery_date || '')}" style="max-width:180px">
     <input id="${prefix}-time" type="time" value="${esc(fmtTime(o.delivery_datetime))}" style="max-width:140px" title="Hora de entrega (opcional)">
     <select id="${prefix}-status" style="max-width:160px">${manualEditStatusOptions(o.status)}</select></div>
@@ -1298,7 +1305,20 @@ window.editManualOrder = (id, where) => {
   const o = orderById[id];
   const box = document.getElementById(`edit-${where}-${id}`);
   if (!o || !box) return;
-  box.innerHTML = manualEditFormHtml(o, `e-${where}-${id}`, where);
+  const prefix = `e-${where}-${id}`;
+  box.innerHTML = manualEditFormHtml(o, prefix, where);
+  // Total de arreglos (cantidad × precio unitario) y total con envío,
+  // igual que en el formulario de registro.
+  const qtyEl = document.getElementById(prefix + '-qty');
+  if (qtyEl) {
+    const calc = () => {
+      const sub = (Math.max(1, Math.floor(Number(qtyEl.value)) || 1)) * (Number(document.getElementById(prefix + '-ramo').value) || 0);
+      document.getElementById(prefix + '-subtotal').value = sub.toFixed(2);
+      document.getElementById(prefix + '-total').value = (sub + (Number(document.getElementById(prefix + '-delivery').value) || 0)).toFixed(2);
+    };
+    ['-qty', '-ramo', '-delivery'].forEach((sfx) => { document.getElementById(prefix + sfx).oninput = calc; });
+    calc();
+  }
 };
 window.saveManualEdit = async (id, kind, prefix) => {
   const msg = document.getElementById(prefix + '-msg');
@@ -1326,6 +1346,7 @@ window.saveManualEdit = async (id, kind, prefix) => {
         clientPhone: ($(`#${prefix}-phone`).value || '').trim(),
         channel: $(`#${prefix}-channel`).value,
         product: $(`#${prefix}-product`).value.trim(),
+        quantity: Math.max(1, Math.floor(Number($(`#${prefix}-qty`).value)) || 1),
         ramoAmount: Number($(`#${prefix}-ramo`).value) || 0,
         deliveryAmount: Number($(`#${prefix}-delivery`).value) || 0,
         deliveryDate: eDate,
@@ -1543,8 +1564,10 @@ async function loadWorkerPanel() {
       <input id="smo-phone" type="tel" placeholder="Teléfono / WhatsApp (opcional)" style="max-width:190px">
       <select id="smo-channel" style="max-width:160px"><option>Messenger</option><option>WhatsApp</option><option>Tienda</option><option>Otro</option></select></div>
       <div class="row"><input id="smo-product" placeholder="Producto / descripción (ej. Ramo de 50 rosas)" style="flex:1;min-width:220px"></div>
-      <div class="row"><input id="smo-ramo" type="number" min="0" step="0.01" placeholder="Precio del ramo ($)" style="max-width:170px">
-      <input id="smo-delivery" type="number" min="0" step="0.01" placeholder="Costo de envío ($)" value="0" style="max-width:170px">
+      <div class="row"><input id="smo-qty" type="number" min="1" step="1" value="1" placeholder="Cantidad de arreglos" title="Cantidad de arreglos o ramos" style="max-width:150px">
+      <input id="smo-ramo" type="number" min="0" step="0.01" placeholder="Precio unitario ($)" style="max-width:170px">
+      <input id="smo-subtotal" type="number" placeholder="Total arreglos ($)" title="Total de los arreglos (cantidad × precio unitario)" readonly style="max-width:170px"></div>
+      <div class="row"><input id="smo-delivery" type="number" min="0" step="0.01" placeholder="Costo de envío ($)" value="0" style="max-width:170px">
       <input id="smo-total" type="number" placeholder="Total ($)" readonly style="max-width:170px"></div>
       <div class="row"><input id="smo-date" type="date" style="max-width:180px">
       <input id="smo-time" type="time" placeholder="Hora de entrega" style="max-width:140px" title="Hora de entrega (opcional)">
@@ -1595,7 +1618,8 @@ async function loadWorkerPanel() {
       <button class="ghost" onclick="askAuth(${o.id})">Pedir autorización</button>${waButton(o.clientPhone, waOrderText(o, o.clientName))}${o.editable ? ` <button class="ghost" onclick="editManualOrder(${o.id},'staff')">Editar</button>` : ''}</div>
       <div id="edit-staff-${o.id}"></div></div>`).join('')).join('') + '</div>';
       }).join('');
-    const calcSmoTotal = () => { const t = document.getElementById('smo-total'); const r = document.getElementById('smo-ramo'); const d = document.getElementById('smo-delivery'); if (t) t.value = ((Number(r && r.value) || 0) + (Number(d && d.value) || 0)).toFixed(2); };
+    const calcSmoTotal = () => { const q = document.getElementById('smo-qty'); const r = document.getElementById('smo-ramo'); const d = document.getElementById('smo-delivery'); const sub = (Math.max(1, Math.floor(Number(q && q.value)) || 1)) * (Number(r && r.value) || 0); const st = document.getElementById('smo-subtotal'); if (st) st.value = sub.toFixed(2); const t = document.getElementById('smo-total'); if (t) t.value = (sub + (Number(d && d.value) || 0)).toFixed(2); };
+    const smoQty = document.getElementById('smo-qty'); if (smoQty) smoQty.oninput = calcSmoTotal;
     const smoRamo = document.getElementById('smo-ramo'); if (smoRamo) smoRamo.oninput = calcSmoTotal;
     const smoDel = document.getElementById('smo-delivery'); if (smoDel) smoDel.oninput = calcSmoTotal; calcSmoTotal();
     orders.forEach((o) => loadStaffOrderPhotos(o));
