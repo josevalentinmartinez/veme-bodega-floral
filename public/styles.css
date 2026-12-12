@@ -108,6 +108,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .nota-box { background: var(--amber-soft); border: 1px solid var(--amber); border-radius: 12px; padding: 12px; }
 /* En Repartición, lo ya entregado se tacha con una línea roja. */
 .reparto-item.entregado { text-decoration: line-through; text-decoration-color: #d92b2b; text-decoration-thickness: 2px; }
+tr.reparto-item.entregado td { text-decoration: line-through; text-decoration-color: #d92b2b; text-decoration-thickness: 2px; }
 table { width: 100%; border-collapse: collapse; font-size: .92rem; }
 td, th { border-bottom: 1px solid var(--border); padding: 7px 6px; text-align: left; }
 footer { text-align: center; color: var(--dim); padding: 18px; font-size: .9rem; }
