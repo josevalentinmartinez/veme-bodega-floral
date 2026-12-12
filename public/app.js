@@ -1023,14 +1023,18 @@ async function renderOwnerView(view) {
       const d = await apiOwner('/api/distribution');
       const byFlower = {};
       d.portions.forEach((p) => { (byFlower[p.label] = byFlower[p.label] || { total: 0, parts: [] }); byFlower[p.label].total += Number(p.qty); byFlower[p.label].parts.push(p); });
-      // Repartición en forma de tabla: una fila por porción, con su
-      // casilla de entregado (la fila entregada se tacha en rojo).
-      const repartoRows = Object.entries(byFlower).map(([label, g]) => g.parts.map((p, i) => `<tr class="reparto-item${p.handed_out ? ' entregado' : ''}"><td>${i === 0 ? `<b>${esc(label)}</b><br><span class="muted">total: ${fmtQty(g.total)}</span>` : ''}</td><td>#${p.order_id}</td><td>${esc(p.client_name)}</td><td>${fmtQty(p.qty)} ${esc(p.unit_label)}</td><td><input type="checkbox" ${p.handed_out ? 'checked' : ''} onchange="markHanded(${p.order_id},'${esc(p.label)}',this)"></td></tr>`).join('')).join('');
-      const vemeRows = d.vemePortions.map((p) => `<tr class="reparto-item${p.handed_out ? ' entregado' : ''}"><td><b>${esc(p.flower_name)}</b></td><td>${fmtQty(p.qty)} ${esc(p.unit_label || 'paquete')}</td><td><input type="checkbox" ${p.handed_out ? 'checked' : ''} onchange="markVemeHanded(${p.id},this)"></td></tr>`).join('');
+      // Repartición en forma de tabla, UNA sola hilera por flor: en la
+      // misma fila se ve el total y cuántas van para cada quien, sin
+      // revolver ni tener que buscar. Cada porción lleva su casilla de
+      // entregado y se tacha en rojo al marcarla.
+      const repartoRows = Object.entries(byFlower).map(([label, g]) => `<tr><td><b>${esc(label)}</b></td><td><b>${fmtQty(g.total)}</b></td><td>${g.parts.map((p) => `<label style="white-space:nowrap"><input type="checkbox" ${p.handed_out ? 'checked' : ''} onchange="markHanded(${p.order_id},'${esc(p.label)}',this)"> <span class="reparto-item${p.handed_out ? ' entregado' : ''}">${esc(p.client_name)} (#${p.order_id}): <b>${fmtQty(p.qty)} ${esc(p.unit_label)}</b></span></label>`).join(' &nbsp;·&nbsp; ')}</td></tr>`).join('');
+      const vemeByFlower = {};
+      d.vemePortions.forEach((p) => { (vemeByFlower[p.flower_name] = vemeByFlower[p.flower_name] || { total: 0, parts: [] }); vemeByFlower[p.flower_name].total += Number(p.qty); vemeByFlower[p.flower_name].parts.push(p); });
+      const vemeRows = Object.entries(vemeByFlower).map(([label, g]) => `<tr><td><b>${esc(label)}</b></td><td><b>${fmtQty(g.total)}</b></td><td>${g.parts.map((p) => `<label style="white-space:nowrap"><input type="checkbox" ${p.handed_out ? 'checked' : ''} onchange="markVemeHanded(${p.id},this)"> <span class="reparto-item${p.handed_out ? ' entregado' : ''}">VeMe: <b>${fmtQty(p.qty)} ${esc(p.unit_label || 'paquete')}</b></span></label>`).join(' &nbsp;·&nbsp; ')}</td></tr>`).join('');
       box.innerHTML = `<div class="row"><h3 style="margin:0">Repartición</h3><button class="ghost" onclick="printReparto()">🖨️ Imprimir</button></div>
-        <table><tr><th>Flor</th><th>Pedido</th><th>Cliente</th><th>Cantidad</th><th>Entregado</th></tr>${repartoRows || '<tr><td colspan="5" class="muted">Sin pedidos de mayoreo por repartir.</td></tr>'}</table>
+        <table><tr><th>Flor</th><th>Total</th><th>Cuántas para cada quien</th></tr>${repartoRows || '<tr><td colspan="3" class="muted">Sin pedidos de mayoreo por repartir.</td></tr>'}</table>
         <h3>VeMe</h3>
-        <table><tr><th>Flor</th><th>Cantidad</th><th>Entregado</th></tr>${vemeRows || '<tr><td colspan="3" class="muted">Sin flores de VeMe.</td></tr>'}</table>`;
+        <table><tr><th>Flor</th><th>Total</th><th>Cuántas para cada quien</th></tr>${vemeRows || '<tr><td colspan="3" class="muted">Sin flores de VeMe.</td></tr>'}</table>`;
     } else if (view === 'lista') {
       const l = await apiOwner('/api/purchase-list');
       box.innerHTML = `<div class="row"><h3 style="margin:0">Lista de compra</h3><button class="ghost" onclick="printLista()">🖨️ Imprimir</button><button class="ghost" onclick="clearVemeList()">🗑️ Borrar lista anterior</button></div><table><tr><th>Flor</th><th>Cantidad</th><th>Pedidos</th></tr>
@@ -1473,24 +1477,28 @@ window.printReparto = async () => {
   const d = await apiOwner('/api/distribution');
   const byFlower = {};
   d.portions.forEach((p) => { (byFlower[p.label] = byFlower[p.label] || { total: 0, parts: [] }); byFlower[p.label].total += Number(p.qty); byFlower[p.label].parts.push(p); });
-  // Tabla: una fila por porción (clientes y VeMe), igual que en pantalla.
-  const rows = [];
-  Object.entries(byFlower).forEach(([label, g]) => g.parts.forEach((p, i) => rows.push([
-    i === 0 ? `${label} (total: ${fmtQty(g.total)})` : '', `#${p.order_id}`, p.client_name,
-    `${fmtQty(p.qty)} ${p.unit_label}`, p.handed_out ? 'Sí' : '',
-  ])));
-  d.vemePortions.forEach((p) => rows.push([p.flower_name, '—', 'VeMe', `${fmtQty(p.qty)} ${p.unit_label || 'paquete'}`, p.handed_out ? 'Sí' : '']));
+  // Tabla: una sola hilera por flor, igual que en pantalla.
+  const rows = Object.entries(byFlower).map(([label, g]) => [
+    label, fmtQty(g.total),
+    g.parts.map((p) => `${p.client_name} (#${p.order_id}): ${fmtQty(p.qty)} ${p.unit_label}${p.handed_out ? ' (entregado)' : ''}`).join(' · '),
+  ]);
+  const vemeByFlower = {};
+  d.vemePortions.forEach((p) => { (vemeByFlower[p.flower_name] = vemeByFlower[p.flower_name] || { total: 0, parts: [] }); vemeByFlower[p.flower_name].total += Number(p.qty); vemeByFlower[p.flower_name].parts.push(p); });
+  Object.entries(vemeByFlower).forEach(([label, g]) => rows.push([
+    label, fmtQty(g.total),
+    g.parts.map((p) => `VeMe: ${fmtQty(p.qty)} ${p.unit_label || 'paquete'}${p.handed_out ? ' (entregado)' : ''}`).join(' · '),
+  ]));
   if (!window.jspdf) {
-    const body = `<table><tr><th>Flor</th><th>Pedido</th><th>Cliente</th><th>Cantidad</th><th>Entregado</th></tr>${rows.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</table>`;
+    const body = `<table><tr><th>Flor</th><th>Total</th><th>Cuántas para cada quien</th></tr>${rows.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</table>`;
     printDoc('Repartición', body);
     return;
   }
   const doc = newPdfDoc('Repartición');
-  doc.autoTable({ startY: 38, head: [['Flor', 'Pedido', 'Cliente', 'Cantidad', 'Entregado']], body: rows });
+  doc.autoTable({ startY: 38, head: [['Flor', 'Total', 'Cuántas para cada quien']], body: rows });
   doc.save(`reparticion-${pdfStamp()}.pdf`);
 };
-window.markHanded = async (orderId, key, el) => { await apiOwner('/api/distribution/handed-out', { body: { orderId, flowerKey: key, handedOut: el.checked } }); el.closest('tr').classList.toggle('entregado', el.checked); };
-window.markVemeHanded = async (id, el) => { await apiOwner('/api/distribution/owner-handed-out', { body: { id, handedOut: el.checked } }); el.closest('tr').classList.toggle('entregado', el.checked); };
+window.markHanded = async (orderId, key, el) => { await apiOwner('/api/distribution/handed-out', { body: { orderId, flowerKey: key, handedOut: el.checked } }); el.closest('label').querySelector('.reparto-item').classList.toggle('entregado', el.checked); };
+window.markVemeHanded = async (id, el) => { await apiOwner('/api/distribution/owner-handed-out', { body: { id, handedOut: el.checked } }); el.closest('label').querySelector('.reparto-item').classList.toggle('entregado', el.checked); };
 window.saveFlower = async (id, name) => {
   await apiOwner('/api/flowers', { body: { id, name, mayoreoPrice: Number(document.getElementById('pmay-' + id).value) || null, menudeoPrice: Number(document.getElementById('pmen-' + id).value) || null } });
   alert('Precios guardados.');
