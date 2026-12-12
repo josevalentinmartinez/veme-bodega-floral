@@ -369,6 +369,9 @@ async function insertManualOrder(b, registeredBy) {
   const channel = (b.channel || '').trim();
   const ramoAmount = Number(b.ramoAmount) || 0;
   const deliveryAmount = Number(b.deliveryAmount) || 0;
+  // Cantidad de arreglos/ramos: el precio es unitario y el total de los
+  // arreglos es cantidad × precio unitario (la nota lo suma así).
+  const quantity = Math.max(1, Math.floor(Number(b.quantity)) || 1);
   const status = b.status === 'entregado' ? 'entregado' : 'nuevo';
   // Hora de entrega (opcional): se guarda en delivery_datetime, el mismo
   // mecanismo que usa el formulario de ramos/arreglos del cliente
@@ -388,15 +391,15 @@ async function insertManualOrder(b, registeredBy) {
   );
   const order = rows[0];
   await pool.query(
-    'INSERT INTO order_items (order_id, flower_id, label, qty, unit_label) VALUES ($1,NULL,$2,1,$3)',
-    [order.id, description, 'ramo']
+    'INSERT INTO order_items (order_id, flower_id, label, qty, unit_label) VALUES ($1,NULL,$2,$3,$4)',
+    [order.id, description, quantity, 'ramo']
   );
   // The prices are already agreed with the client: store them as the priced
   // nota so Pedidos / Imprimir nota show the same totals as the register.
   // The total is the sum of the nota lines (ramo + envío).
   if (ramoAmount > 0) {
-    await pool.query('INSERT INTO note_lines (order_id, label, qty, unit_price) VALUES ($1,$2,1,$3)',
-      [order.id, description, ramoAmount]);
+    await pool.query('INSERT INTO note_lines (order_id, label, qty, unit_price) VALUES ($1,$2,$3,$4)',
+      [order.id, description, quantity, ramoAmount]);
   }
   if (deliveryAmount > 0) {
     await pool.query("INSERT INTO note_lines (order_id, label, qty, unit_price) VALUES ($1,'Envío a domicilio',1,$2)",
@@ -408,6 +411,7 @@ async function insertManualOrder(b, registeredBy) {
 function manualOrderInputError(b) {
   if (!(b.clientName || '').trim() || !(b.product || b.description || '').trim()) return 'Cliente y producto son obligatorios';
   if ((Number(b.ramoAmount) || 0) < 0 || (Number(b.deliveryAmount) || 0) < 0) return 'Los montos no pueden ser negativos';
+  if (b.quantity !== undefined && b.quantity !== null && b.quantity !== '' && !(Number(b.quantity) >= 1)) return 'La cantidad de arreglos debe ser 1 o más';
   if (b.deliveryTime && !/^\d{2}:\d{2}(:\d{2})?$/.test(b.deliveryTime)) return 'La hora de entrega no es válida';
   return null;
 }
@@ -481,6 +485,7 @@ async function updateManualOrder(id, b, editedBy) {
   const channel = (b.channel || '').trim();
   const ramoAmount = Number(b.ramoAmount) || 0;
   const deliveryAmount = Number(b.deliveryAmount) || 0;
+  const quantity = Math.max(1, Math.floor(Number(b.quantity)) || 1);
   // Al editar el estatus se respeta tal cual (nuevo, confirmado, en
   // preparación, listo, entregado o cancelado); al registrar solo podía ser
   // nuevo o entregado, por eso aquí la lista es completa.
@@ -500,13 +505,13 @@ async function updateManualOrder(id, b, editedBy) {
   const order = rows[0];
   await pool.query('DELETE FROM order_items WHERE order_id = $1', [id]);
   await pool.query(
-    'INSERT INTO order_items (order_id, flower_id, label, qty, unit_label) VALUES ($1,NULL,$2,1,$3)',
-    [id, description, 'ramo']
+    'INSERT INTO order_items (order_id, flower_id, label, qty, unit_label) VALUES ($1,NULL,$2,$3,$4)',
+    [id, description, quantity, 'ramo']
   );
   await pool.query('DELETE FROM note_lines WHERE order_id = $1', [id]);
   if (ramoAmount > 0) {
-    await pool.query('INSERT INTO note_lines (order_id, label, qty, unit_price) VALUES ($1,$2,1,$3)',
-      [id, description, ramoAmount]);
+    await pool.query('INSERT INTO note_lines (order_id, label, qty, unit_price) VALUES ($1,$2,$3,$4)',
+      [id, description, quantity, ramoAmount]);
   }
   if (deliveryAmount > 0) {
     await pool.query("INSERT INTO note_lines (order_id, label, qty, unit_price) VALUES ($1,'Envío a domicilio',1,$2)",
