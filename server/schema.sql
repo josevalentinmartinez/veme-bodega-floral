@@ -335,6 +335,26 @@ INSERT INTO flowers (name, presentation, unit_label, mayoreo_price, menudeo_pric
 SELECT 'Solidago', '', 'paquete', NULL, NULL, 26, '/gallery/solidago.jpg', ''
 WHERE NOT EXISTS (SELECT 1 FROM flowers WHERE name = 'Solidago');
 
+-- Flores agregadas al catálogo el 2026-12-12 (fotos de Valentin).
+INSERT INTO flowers (name, presentation, unit_label, mayoreo_price, menudeo_price, sort_order, photo_url, aliases)
+SELECT 'Clavel blanco', '', 'paquete', NULL, NULL, 27, '/gallery/clavel-blanco.jpg', ''
+WHERE NOT EXISTS (SELECT 1 FROM flowers WHERE name = 'Clavel blanco');
+INSERT INTO flowers (name, presentation, unit_label, mayoreo_price, menudeo_price, sort_order, photo_url, aliases)
+SELECT 'Clavel rojo', '', 'paquete', NULL, NULL, 28, '/gallery/clavel-rojo.jpg', ''
+WHERE NOT EXISTS (SELECT 1 FROM flowers WHERE name = 'Clavel rojo');
+INSERT INTO flowers (name, presentation, unit_label, mayoreo_price, menudeo_price, sort_order, photo_url, aliases)
+SELECT 'Cristal', '', 'paquete', NULL, NULL, 29, '/gallery/cristal.jpg', ''
+WHERE NOT EXISTS (SELECT 1 FROM flowers WHERE name = 'Cristal');
+INSERT INTO flowers (name, presentation, unit_label, mayoreo_price, menudeo_price, sort_order, photo_url, aliases)
+SELECT 'Maicera', '', 'paquete', NULL, NULL, 30, '/gallery/maicera.jpg', ''
+WHERE NOT EXISTS (SELECT 1 FROM flowers WHERE name = 'Maicera');
+INSERT INTO flowers (name, presentation, unit_label, mayoreo_price, menudeo_price, sort_order, photo_url, aliases)
+SELECT 'Mini rosa inglesa rosita', '', 'paquete', NULL, NULL, 31, '/gallery/mini-rosa-inglesa-rosita.jpg', ''
+WHERE NOT EXISTS (SELECT 1 FROM flowers WHERE name = 'Mini rosa inglesa rosita');
+INSERT INTO flowers (name, presentation, unit_label, mayoreo_price, menudeo_price, sort_order, photo_url, aliases)
+SELECT 'Watsap', '', 'paquete', NULL, NULL, 32, '/gallery/watsap.jpg', ''
+WHERE NOT EXISTS (SELECT 1 FROM flowers WHERE name = 'Watsap');
+
 -- Seed gallery with the real photos from the original Muse app
 -- (ramo-01..13, centro-01..05, in public/gallery/). Titles match the
 -- original gallery exactly. UPDATEs run FIRST so the live database's
