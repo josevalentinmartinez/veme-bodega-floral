@@ -981,6 +981,7 @@ async function renderOwnerView(view) {
         <select id="mmo-channel" style="max-width:160px"><option>Messenger</option><option>WhatsApp</option><option>Tienda</option><option>Otro</option></select></div>
         <div class="row"><button class="ghost" id="mmo-catalog-btn" type="button" onclick="toggleManualCatalog('mmo')">🌸 Ver catálogo</button></div>
         <div id="mmo-catalog" style="display:none"></div>
+        <div class="row"><textarea id="mmo-list" rows="6" placeholder="Escribe el pedido como lista, una flor por línea:&#10;1 Roxana&#10;2 Astromelias&#10;5 gipso" style="flex:1;min-width:240px"></textarea></div>
         <div id="mmo-rows"></div>
         <div class="row"><button class="ghost" onclick="addManualMayoreoRow('mmo')">+ Agregar flor</button></div>
         <div class="row"><input id="mmo-date" type="date" style="max-width:180px" title="Fecha de entrega (opcional)">
@@ -1211,6 +1212,19 @@ function collectManualMayoreoItems(prefix) {
     catalogFlowers.forEach((f) => {
       const q = qty[f.id] || 0;
       if (q > 0) items.push({ name: f.name, qty: q, unitLabel: f.unit_label || 'paquete' });
+    });
+  }
+  const listEl = document.getElementById(prefix + '-list');
+  if (listEl) {
+    listEl.value.split('\n').forEach((line) => {
+      const t = line.trim();
+      if (!t) return;
+      const m = t.match(/^(\d+)\s+(.+)$/);
+      const q = m ? Number(m[1]) : 1;
+      const name = (m ? m[2] : t).trim();
+      if (!name || !q) return;
+      const same = items.find((i) => normText(i.name) === normText(name) && i.unitLabel === 'paquete');
+      if (same) same.qty += q; else items.push({ name, qty: q, unitLabel: 'paquete' });
     });
   }
   [...document.querySelectorAll('#' + prefix + '-rows .mm-row')].forEach((r) => {
@@ -1611,7 +1625,8 @@ async function loadWorkerPanel() {
       <select id="smmo-channel" style="max-width:160px"><option>Messenger</option><option>WhatsApp</option><option>Tienda</option><option>Otro</option></select></div>
       <div class="row"><button class="ghost" id="smmo-catalog-btn" type="button" onclick="toggleManualCatalog('smmo')">🌸 Ver catálogo</button></div>
       <div id="smmo-catalog" style="display:none"></div>
-      <div id="smmo-rows"></div>
+      <div class="row"><textarea id="smmo-list" rows="6" placeholder="Escribe el pedido como lista, una flor por línea:&#10;1 Roxana&#10;2 Astromelias&#10;5 gipso" style="flex:1;min-width:240px"></textarea></div>
+        <div id="smmo-rows"></div>
       <div class="row"><button class="ghost" onclick="addManualMayoreoRow('smmo')">+ Agregar flor</button></div>
       <div class="row"><input id="smmo-date" type="date" style="max-width:180px" title="Fecha de entrega (opcional)">
       <select id="smmo-status" style="max-width:160px"><option value="nuevo">Pendiente</option><option value="entregado">Entregado</option></select></div>
