@@ -1443,9 +1443,9 @@ function pdfStamp() {
 function pdfFechaLarga() {
   return new Date().toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 }
-function newPdfDoc(title) {
+function newPdfDoc(title, opts = {}) {
   const { jsPDF } = window.jspdf;
-  const doc = new jsPDF();
+  const doc = new jsPDF(opts);
   doc.setFont('helvetica', 'bold'); doc.setFontSize(16); doc.setTextColor(188, 58, 114);
   doc.text('VeMe Bodega Floral', 14, 16);
   doc.setTextColor(40, 40, 40); doc.setFontSize(13);
@@ -1466,10 +1466,10 @@ function downloadNotaPdf(o) {
   pdfLines(doc, notaText(o).replace('🌸 ', ''), 40);
   doc.save(`nota-veme-${o.id}-${pdfStamp()}.pdf`);
 }
-function printDoc(title, bodyHtml) {
+function printDoc(title, bodyHtml, pageCss = '') {
   const w = window.open('', '_blank');
   if (!w) { alert('Permite las ventanas emergentes para imprimir.'); return; }
-  w.document.write(`<html><head><title>${esc(title)} · VeMe</title><style>body{font-family:system-ui,sans-serif;padding:24px;color:#222}h1{color:#bc3a72}h2{margin:4px 0 2px}table{border-collapse:collapse;width:100%;margin-top:12px}td,th{border:1px solid #ccc;padding:6px 8px;text-align:left}ul{margin:4px 0 12px}</style></head><body><h1>🌸 VeMe Bodega Floral</h1><h2>${esc(title)}</h2><p>${esc(pdfFechaLarga())}</p>${bodyHtml}<script>window.print()<\/script></body></html>`);
+  w.document.write(`<html><head><title>${esc(title)} · VeMe</title><style>@page{${pageCss}}body{font-family:system-ui,sans-serif;padding:24px;color:#222}h1{color:#bc3a72}h2{margin:4px 0 2px}table{border-collapse:collapse;width:100%;margin-top:12px}td,th{border:1px solid #ccc;padding:6px 8px;text-align:left}ul{margin:4px 0 12px}</style></head><body><h1>🌸 VeMe Bodega Floral</h1><h2>${esc(title)}</h2><p>${esc(pdfFechaLarga())}</p>${bodyHtml}<script>window.print()<\/script></body></html>`);
   w.document.close();
 }
 window.printLista = async () => {
@@ -1519,12 +1519,33 @@ window.printReparto = async () => {
   const body = m.rows.map((r) => [r.name, ...m.flowers.map((f) => (r.cells[f] ? cellText(r.cells[f]) : ''))]);
   body.push(['Total', ...m.flowers.map((f) => fmtQty(m.totals[f] || 0))]);
   if (!window.jspdf) {
-    const html = `<table><tr>${head.map((h) => `<th>${esc(h)}</th>`).join('')}</tr>${body.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</table>`;
-    printDoc('Repartición', html);
+    const html = `<table style="font-size:10px;page-break-inside:avoid"><tr>${head.map((h) => `<th>${esc(h)}</th>`).join('')}</tr>${body.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</table>`;
+    printDoc('Repartición', html, 'size:legal landscape;margin:8mm');
     return;
   }
-  const doc = newPdfDoc('Repartición');
-  doc.autoTable({ startY: 38, head: [head], body, styles: { fontSize: 9 } });
+  // Toda la Repartición en UNA sola hoja: oficio horizontal, letra y
+  // columnas ajustadas según cuántas flores y pedidos haya.
+  const doc = newPdfDoc('Repartición', { orientation: 'landscape', format: 'legal' });
+  const pageW = doc.internal.pageSize.getWidth();
+  const pageH = doc.internal.pageSize.getHeight();
+  const cols = head.length;
+  const firstColW = Math.min(48, Math.max(30, (pageW - 16) * 0.16));
+  const colW = (pageW - 16 - firstColW) / Math.max(1, cols - 1);
+  const fontByCols = cols <= 12 ? 10 : cols <= 18 ? 8.5 : cols <= 26 ? 7 : cols <= 36 ? 6 : 5;
+  const fontByRows = body.length <= 14 ? 10 : body.length <= 22 ? 8.5 : body.length <= 32 ? 7 : 6;
+  const fontSize = Math.min(fontByCols, fontByRows);
+  doc.autoTable({
+    startY: 38,
+    head: [head],
+    body,
+    tableWidth: pageW - 16,
+    margin: { left: 8, right: 8, top: 38, bottom: 8 },
+    pageBreak: 'avoid',
+    styles: { fontSize, cellPadding: 1.2, overflow: 'linebreak', valign: 'middle' },
+    headStyles: { fontSize, cellPadding: 1.2 },
+    columnStyles: { 0: { cellWidth: firstColW, fontStyle: 'bold' } },
+    didParseCell: (data) => { if (data.column.index > 0) data.cell.styles.cellWidth = colW; },
+  });
   doc.save(`reparticion-${pdfStamp()}.pdf`);
 };
 window.markHanded = async (orderId, key, el) => { await apiOwner('/api/distribution/handed-out', { body: { orderId, flowerKey: key, handedOut: el.checked } }); el.closest('label').querySelector('.reparto-item').classList.toggle('entregado', el.checked); };
