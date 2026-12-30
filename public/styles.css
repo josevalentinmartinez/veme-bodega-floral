@@ -345,3 +345,5 @@ footer { text-align: center; color: var(--dim); padding: 18px; font-size: .9rem;
 .plan-card li::before { content: "✓"; position: absolute; left: 2px; color: var(--accent); font-weight: 900; }
 .plan-featured { transform: scale(1.02); }
 .plan-btn { letter-spacing: .3px; box-shadow: 0 6px 16px rgba(37,211,102,.35); }
+
+.plans-promo { display:inline-block; margin-top:14px; background:#fff3cd; border:1px dashed #e0a800; color:#7a5b00; font-weight:700; padding:8px 16px; border-radius:999px; }
