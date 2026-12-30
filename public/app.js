@@ -1020,6 +1020,12 @@ async function renderOwnerView(view) {
         ${c.messages.map((m) => `<div><b>${esc(m.sender_name)}:</b> ${esc(m.body)}</div>`).join('')}
         ${c.open ? `<div class="row"><input id="owner-reply-${c.id}" placeholder="Responder…"><button class="ghost" onclick="ownerReply(${c.id})">Enviar</button>
         <button class="ghost" onclick="ownerCloseConv(${c.id})">Cerrar conversación</button>${waButton(c.client_phone, `Hola ${c.client_name}, le escribimos de VeMe Bodega Floral 🌸.`)}</div>` : ''}</div>`).join('') || '<p class="muted">Sin conversaciones.</p>');
+    } else if (view === 'membresias') {
+      const { memberships } = await apiOwner('/api/memberships');
+      const planName = { plus: '🌸 Plus $500', premium: '💐 Premium $1,000', exclusivo: '👑 Exclusivo $1,500' };
+      box.innerHTML = `<h3>Membresías registradas en la app</h3>` + (memberships.map((m) => `<div class="card"><b>${esc(m.name)}</b> · ${planName[m.plan] || esc(m.plan)} · ${esc(m.status)}
+        <div class="muted">${esc(m.phone)}${m.address ? ' · ' + esc(m.address) : ''} · registrado ${fmtDateTime(m.created_at)}</div>
+        <div class="row">${['activa','pausada','cancelada'].map((st) => `<button class="ghost" onclick="setMembershipStatus(${m.id},'${st}')">${st}</button>`).join('')}</div></div>`).join('') || '<p class="muted">Aún no hay miembros registrados.</p>');
     } else if (view === 'reparto') {
       const d = await apiOwner('/api/distribution');
       // Tabla como la muestra de la libreta de Valentin: cada PEDIDO es
@@ -1560,6 +1566,50 @@ window.delWorker = async (id, name) => {
   await apiOwner(`/api/workers/${id}`, { method: 'DELETE' }); renderOwnerView('equipo');
 };
 window.decideReq = async (id, approve) => { await apiOwner(`/api/authorization-requests/${id}/decide`, { body: { approve } }); renderOwnerView('solicitudes'); renderOwnerBadges(); };
+
+
+// ---------- membresías: registro y pago dentro de la app ----------
+window.choosePlan = (plan) => {
+  const sel = document.getElementById('mb-plan');
+  if (sel) sel.value = plan;
+  document.getElementById('membership-form-card')?.scrollIntoView({ behavior: 'smooth' });
+};
+document.addEventListener('DOMContentLoaded', () => {
+  const btn = document.getElementById('btn-membership');
+  if (!btn) return;
+  btn.onclick = async () => {
+    const out = document.getElementById('mb-result');
+    const name = document.getElementById('mb-name').value.trim();
+    const phone = document.getElementById('mb-phone').value.trim();
+    const address = document.getElementById('mb-address').value.trim();
+    const plan = document.getElementById('mb-plan').value;
+    const pass = document.getElementById('mb-pass').value;
+    if (!me && (!name || phone.replace(/\D/g, '').length < 10 || !pass)) { out.innerHTML = '<p class="muted">Escribe tu nombre, tu teléfono de 10 dígitos y una contraseña para tu cuenta.</p>'; return; }
+    btn.disabled = true; out.innerHTML = '<p class="muted">Registrando…</p>';
+    try {
+      if (!me) {
+        // Primero su cuenta queda guardada: si ya existe, inicia sesión; si no, se crea.
+        try {
+          const lr = await api('/api/clients/login', { body: { phone, password: pass }, noAuth: true });
+          localStorage.setItem('veme_client_token', lr.token); me = lr.client;
+        } catch {
+          const rr = await api('/api/clients/register', { body: { name, phone, password: pass, shopName: '' }, noAuth: true });
+          localStorage.setItem('veme_client_token', rr.token); me = rr.client;
+        }
+        renderAuthArea();
+      }
+      const r = await api('/api/memberships', { body: { address, plan } });
+      if (r.paymentUrl) {
+        out.innerHTML = `<p>✅ Registro listo. Tu primer mes queda en <b>$${r.firstMonth}</b> con el 10% de descuento.</p>
+          <a class="plan-btn" href="${r.paymentUrl}">Pagar ahora en la app</a>`;
+      } else {
+        out.innerHTML = `<p>✅ ¡Ya quedaste registrado como miembro <b>${esc(plan)}</b>! Tu primer mes queda en <b>$${r.firstMonth}</b> con el 10% de descuento. En cuanto el pago en línea quede activo te llega el enlace de pago aquí mismo; mientras, tu lugar ya está apartado.</p>`;
+      }
+    } catch (e) { out.innerHTML = `<p class="muted">${esc(e.message)}</p>`; }
+    btn.disabled = false;
+  };
+});
+window.setMembershipStatus = async (id, status) => { await apiOwner(`/api/memberships/${id}`, { method: 'PATCH', body: { status } }); renderOwnerView('membresias'); };
 
 // ---------- worker (Personal) ----------
 async function renderWorkerAuth() {
