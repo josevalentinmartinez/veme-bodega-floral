@@ -449,3 +449,19 @@ CREATE TABLE IF NOT EXISTS memberships (
   paid_at TIMESTAMPTZ
 );
 ALTER TABLE memberships ADD COLUMN IF NOT EXISTS client_id INTEGER REFERENCES clients(id);
+
+-- Catálogo semanal de membresías: ramos disponibles que el miembro escoge.
+CREATE TABLE IF NOT EXISTS membership_catalog (
+  id SERIAL PRIMARY KEY,
+  title TEXT NOT NULL,
+  photo_url TEXT NOT NULL DEFAULT '',
+  active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS membership_choices (
+  id SERIAL PRIMARY KEY,
+  membership_id INTEGER REFERENCES memberships(id),
+  client_id INTEGER NOT NULL REFERENCES clients(id),
+  catalog_id INTEGER NOT NULL REFERENCES membership_catalog(id),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

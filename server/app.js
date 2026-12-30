@@ -247,6 +247,32 @@ app.post('/api/memberships/webhook', asyncH(async (req, res) => {
   res.json({ ok: true });
 }));
 
+
+app.get('/api/memberships/catalog', asyncH(async (req, res) => {
+  const { rows } = await pool.query('SELECT * FROM membership_catalog WHERE active ORDER BY created_at DESC');
+  res.json({ items: rows });
+}));
+app.post('/api/memberships/catalog', A.requireOwner, asyncH(async (req, res) => {
+  const { title, photoUrl } = req.body || {};
+  if (!title) return res.status(400).json({ error: 'Nombre del ramo obligatorio' });
+  const { rows } = await pool.query('INSERT INTO membership_catalog (title, photo_url) VALUES ($1,$2) RETURNING *', [String(title).trim(), String(photoUrl || '').trim()]);
+  res.json({ item: rows[0] });
+}));
+app.delete('/api/memberships/catalog/:id', A.requireOwner, asyncH(async (req, res) => {
+  await pool.query('UPDATE membership_catalog SET active = FALSE WHERE id = $1', [req.params.id]);
+  res.json({ ok: true });
+}));
+app.post('/api/memberships/choose', A.requireClient, asyncH(async (req, res) => {
+  const { catalogId } = req.body || {};
+  const m = await pool.query("SELECT id FROM memberships WHERE client_id = $1 AND status IN ('activa','pendiente_pago') ORDER BY created_at DESC LIMIT 1", [req.client.id]);
+  const { rows } = await pool.query(
+    'INSERT INTO membership_choices (membership_id, client_id, catalog_id) VALUES ($1,$2,$3) RETURNING id, created_at',
+    [m.rows[0]?.id || null, req.client.id, catalogId]
+  );
+  await notifyOwner('membresia', 'Un miembro escogió su ramo', `${req.client.name} escogió un ramo del catálogo semanal`, null).catch(() => {});
+  res.json({ choice: rows[0] });
+}));
+
 // ---------- catalog ----------
 app.get('/api/flowers', asyncH(async (req, res) => {
   const { rows } = await pool.query(
