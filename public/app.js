@@ -96,7 +96,7 @@ const sortByDelivery = (list) => [...(list || [])].filter((o) => o && typeof o =
 // Navegación visible: solo Menudeo, Tengo Florería y (con sesión) Mis pedidos.
 // Personal y Bodega no tienen botón ni enlace visible en la página: solo se
 // abren con la URL directa #personal o #bodega (ver hash routing abajo).
-const VALID_TABS = ['menudeo', 'floreria', 'pedidos', 'personal', 'bodega'];
+const VALID_TABS = ['menudeo', 'floreria', 'membresias', 'pedidos', 'personal', 'bodega'];
 function switchTab(tab) {
   if (!VALID_TABS.includes(tab)) tab = 'menudeo';
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x.dataset.tab === tab));
