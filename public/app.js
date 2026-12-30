@@ -1025,11 +1025,20 @@ async function renderOwnerView(view) {
       const planName = { plus: '🌸 Plus $500', premium: '💐 Premium $1,000', exclusivo: '👑 Exclusivo $1,500' };
       const cat = await apiOwner('/api/memberships/catalog').catch(() => ({ items: [] }));
       const gal = await api('/api/gallery', { noAuth: true }).catch(() => ({ items: [] }));
-      box.innerHTML = `<h3>Ramos de esta semana (catálogo de miembros)</h3>
-        <div class="row"><input id="mb-cat-title" placeholder="Nombre del ramo" style="flex:1">
-        <select id="mb-cat-photo"><option value="">Sin foto</option>${(gal.items || []).map((g) => `<option value="${esc(g.photo_url)}">${esc(g.section)} · ${esc(g.title)}</option>`).join('')}</select>
-        <button class="ghost" onclick="addCatalogItem()">Agregar ramo</button></div>
-        ${(cat.items || []).map((i) => `<div>${esc(i.title)} <button class="ghost" onclick="delCatalogItem(${i.id})">Quitar</button></div>`).join('') || '<p class="muted">Sin ramos esta semana.</p>'}
+      const inCatalog = new Set((cat.items || []).map((i) => i.photo_url));
+      box.innerHTML = `<h3>Ramos disponibles esta semana</h3>
+        ${(cat.items || []).length ? `<div class="photo-grid">${(cat.items || []).map((i) => `<div class="photo-card">
+          ${i.photo_url ? `<img src="${esc(i.photo_url)}" alt="${esc(i.title)}">` : '<div class="no-photo">💐</div>'}
+          <h4>${esc(i.title)}</h4>
+          <button class="ghost" style="width:100%" onclick="delCatalogItem(${i.id})">🗑️ Eliminar</button>
+        </div>`).join('')}</div>` : '<p class="muted">Sin ramos esta semana. Agrégalos desde la galería 👇</p>'}
+        <h3>Agregar desde la galería</h3>
+        <p class="muted">Toca “Agregar” en la foto y queda disponible para los miembros.</p>
+        <div class="photo-grid">${(gal.items || []).filter((g) => g.photo_url).map((g) => `<div class="photo-card">
+          <img src="${esc(g.photo_url)}" alt="${esc(g.title)}">
+          <h4>${esc(g.title)}</h4><div class="muted">${esc(g.section)}</div>
+          <button class="primary" style="width:100%" ${inCatalog.has(g.photo_url) ? 'disabled' : ''} onclick="addFromGallery(this)" data-title="${esc(g.title)}" data-photo="${esc(g.photo_url)}">${inCatalog.has(g.photo_url) ? 'Ya está agregado' : '➕ Agregar'}</button>
+        </div>`).join('') || '<p class="muted">La galería aún no tiene fotos.</p>'}</div>
         <h3>Membresías registradas en la app</h3>` + (memberships.map((m) => `<div class="card"><b>${esc(m.name)}</b> · ${planName[m.plan] || esc(m.plan)} · ${esc(m.status)}
         <div class="muted">${esc(m.phone)}${m.address ? ' · ' + esc(m.address) : ''} · registrado ${fmtDateTime(m.created_at)}</div>
         <div class="row">${['activa','pausada','cancelada'].map((st) => `<button class="ghost" onclick="setMembershipStatus(${m.id},'${st}')">${st}</button>`).join('')}</div></div>`).join('') || '<p class="muted">Aún no hay miembros registrados.</p>');
@@ -1636,6 +1645,11 @@ window.chooseBouquet = async (id) => {
   if (!me) { out.innerHTML = '<p class="muted">Primero inicia sesión o regístrate abajo, y luego escoge tu ramo.</p>'; document.getElementById('membership-form-card')?.scrollIntoView({ behavior: 'smooth' }); return; }
   try { await api('/api/memberships/choose', { body: { catalogId: id } }); out.innerHTML = '<p>✅ ¡Listo! Tu ramo quedó apartado. Te lo preparamos fresco 🌸</p>'; }
   catch (e) { out.innerHTML = `<p class="muted">${esc(e.message)}</p>`; }
+};
+window.addFromGallery = async (btn) => {
+  btn.disabled = true; btn.textContent = 'Agregando…';
+  await apiOwner('/api/memberships/catalog', { body: { title: btn.dataset.title, photoUrl: btn.dataset.photo } });
+  renderOwnerView('membresias');
 };
 window.addCatalogItem = async () => {
   const title = document.getElementById('mb-cat-title').value.trim();
