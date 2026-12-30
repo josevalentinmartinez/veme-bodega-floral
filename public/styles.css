@@ -347,3 +347,6 @@ footer { text-align: center; color: var(--dim); padding: 18px; font-size: .9rem;
 .plan-btn { letter-spacing: .3px; box-shadow: 0 6px 16px rgba(37,211,102,.35); }
 
 .plans-promo { display:inline-block; margin-top:14px; background:#fff3cd; border:1px dashed #e0a800; color:#7a5b00; font-weight:700; padding:8px 16px; border-radius:999px; }
+
+.plan-old { font-size:1.15rem; color:var(--dim); font-weight:600; }
+.plan-after { margin:-6px 0 10px; color:var(--dim); font-size:.9rem; }
