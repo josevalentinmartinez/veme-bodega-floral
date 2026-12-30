@@ -1023,7 +1023,14 @@ async function renderOwnerView(view) {
     } else if (view === 'membresias') {
       const { memberships } = await apiOwner('/api/memberships');
       const planName = { plus: '🌸 Plus $500', premium: '💐 Premium $1,000', exclusivo: '👑 Exclusivo $1,500' };
-      box.innerHTML = `<h3>Membresías registradas en la app</h3>` + (memberships.map((m) => `<div class="card"><b>${esc(m.name)}</b> · ${planName[m.plan] || esc(m.plan)} · ${esc(m.status)}
+      const cat = await apiOwner('/api/memberships/catalog').catch(() => ({ items: [] }));
+      const gal = await api('/api/gallery', { noAuth: true }).catch(() => ({ items: [] }));
+      box.innerHTML = `<h3>Ramos de esta semana (catálogo de miembros)</h3>
+        <div class="row"><input id="mb-cat-title" placeholder="Nombre del ramo" style="flex:1">
+        <select id="mb-cat-photo"><option value="">Sin foto</option>${(gal.items || []).map((g) => `<option value="${esc(g.photo_url)}">${esc(g.section)} · ${esc(g.title)}</option>`).join('')}</select>
+        <button class="ghost" onclick="addCatalogItem()">Agregar ramo</button></div>
+        ${(cat.items || []).map((i) => `<div>${esc(i.title)} <button class="ghost" onclick="delCatalogItem(${i.id})">Quitar</button></div>`).join('') || '<p class="muted">Sin ramos esta semana.</p>'}
+        <h3>Membresías registradas en la app</h3>` + (memberships.map((m) => `<div class="card"><b>${esc(m.name)}</b> · ${planName[m.plan] || esc(m.plan)} · ${esc(m.status)}
         <div class="muted">${esc(m.phone)}${m.address ? ' · ' + esc(m.address) : ''} · registrado ${fmtDateTime(m.created_at)}</div>
         <div class="row">${['activa','pausada','cancelada'].map((st) => `<button class="ghost" onclick="setMembershipStatus(${m.id},'${st}')">${st}</button>`).join('')}</div></div>`).join('') || '<p class="muted">Aún no hay miembros registrados.</p>');
     } else if (view === 'reparto') {
@@ -1610,6 +1617,35 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 });
 window.setMembershipStatus = async (id, status) => { await apiOwner(`/api/memberships/${id}`, { method: 'PATCH', body: { status } }); renderOwnerView('membresias'); };
+
+
+async function loadMembershipCatalog() {
+  const box = document.getElementById('membership-catalog');
+  if (!box) return;
+  try {
+    const { items } = await api('/api/memberships/catalog', { noAuth: true });
+    box.innerHTML = items.length ? items.map((i) => `<div class="cat-card">
+      ${i.photo_url ? `<img src="${esc(i.photo_url)}" alt="${esc(i.title)}">` : '<div class="no-photo">💐</div>'}
+      <div class="cat-name">${esc(i.title)}</div>
+      <button class="primary cat-add" type="button" onclick="chooseBouquet(${i.id})">Quiero este</button>
+    </div>`).join('') : '<p class="muted">Esta semana estamos preparando los ramos. Vuelve pronto 🌸</p>';
+  } catch { box.innerHTML = '<p class="muted">No se pudo cargar el catálogo.</p>'; }
+}
+window.chooseBouquet = async (id) => {
+  const out = document.getElementById('mb-choice-result');
+  if (!me) { out.innerHTML = '<p class="muted">Primero inicia sesión o regístrate abajo, y luego escoge tu ramo.</p>'; document.getElementById('membership-form-card')?.scrollIntoView({ behavior: 'smooth' }); return; }
+  try { await api('/api/memberships/choose', { body: { catalogId: id } }); out.innerHTML = '<p>✅ ¡Listo! Tu ramo quedó apartado. Te lo preparamos fresco 🌸</p>'; }
+  catch (e) { out.innerHTML = `<p class="muted">${esc(e.message)}</p>`; }
+};
+window.addCatalogItem = async () => {
+  const title = document.getElementById('mb-cat-title').value.trim();
+  const photoUrl = document.getElementById('mb-cat-photo').value;
+  if (!title) return alert('Escribe el nombre del ramo');
+  await apiOwner('/api/memberships/catalog', { body: { title, photoUrl } });
+  renderOwnerView('membresias');
+};
+window.delCatalogItem = async (id) => { await apiOwner(`/api/memberships/catalog/${id}`, { method: 'DELETE' }); renderOwnerView('membresias'); };
+document.addEventListener('DOMContentLoaded', loadMembershipCatalog);
 
 // ---------- worker (Personal) ----------
 async function renderWorkerAuth() {
