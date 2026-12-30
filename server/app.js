@@ -192,6 +192,61 @@ app.patch('/api/clients/floreria', A.requireClient, asyncH(async (req, res) => {
   res.json({ client: rows[0] });
 }));
 
+
+// ---------- membresías ----------
+const MEMBERSHIP_PLANS = { plus: 500, premium: 1000, exclusivo: 1500 };
+app.post('/api/memberships', A.requireClient, asyncH(async (req, res) => {
+  const { address, plan } = req.body || {};
+  const name = req.client.name; const phone = req.client.phone;
+  if (!name || !phone || !MEMBERSHIP_PLANS[plan]) return res.status(400).json({ error: 'Nombre, teléfono y plan son obligatorios' });
+  const price = MEMBERSHIP_PLANS[plan];
+  const firstMonth = Math.round(price * 0.9); // 10% usuarios nuevos
+  const { rows } = await pool.query(
+    'INSERT INTO memberships (client_id, name, phone, address, plan, price) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id, plan, price, status, created_at',
+    [req.client.id, name, phone, String(address || '').trim(), plan, price]
+  );
+  const m = rows[0];
+  await notifyOwner('membresia', 'Nueva membresía registrada', `${name} · ${plan} · ${phone}`, null).catch(() => {});
+  // Pago dentro de la app con Mercado Pago Checkout Pro, si el token está configurado.
+  let paymentUrl = null;
+  const token = process.env.MERCADOPAGO_ACCESS_TOKEN;
+  if (token) {
+    try {
+      const r = await fetch('https://api.mercadopago.com/checkout/preferences', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          items: [{ title: `Membresía VeMe ${plan} (primer mes con 10% de descuento)`, quantity: 1, unit_price: firstMonth, currency_id: 'MXN' }],
+          external_reference: `membresia-${m.id}`,
+          back_urls: { success: 'https://vemebodegafloral.com/#membresias', failure: 'https://vemebodegafloral.com/#membresias', pending: 'https://vemebodegafloral.com/#membresias' },
+          auto_return: 'approved',
+        }),
+      });
+      const data = await r.json().catch(() => ({}));
+      paymentUrl = data.init_point || null;
+      if (data.id) await pool.query('UPDATE memberships SET payment_ref = $1 WHERE id = $2', [data.id, m.id]);
+    } catch (e) { paymentUrl = null; }
+  }
+  res.json({ membership: m, firstMonth, paymentUrl });
+}));
+app.get('/api/memberships', A.requireOwner, asyncH(async (req, res) => {
+  const { rows } = await pool.query('SELECT * FROM memberships ORDER BY created_at DESC');
+  res.json({ memberships: rows });
+}));
+app.patch('/api/memberships/:id', A.requireOwner, asyncH(async (req, res) => {
+  const { status } = req.body || {};
+  if (!['pendiente_pago','activa','pausada','cancelada'].includes(status)) return res.status(400).json({ error: 'Estatus no válido' });
+  const { rows } = await pool.query(
+    "UPDATE memberships SET status = $1, paid_at = CASE WHEN $1 = 'activa' AND paid_at IS NULL THEN now() ELSE paid_at END WHERE id = $2 RETURNING *",
+    [status, req.params.id]
+  );
+  res.json({ membership: rows[0] || null });
+}));
+app.post('/api/memberships/webhook', asyncH(async (req, res) => {
+  // Mercado Pago avisa aquí cuando un pago se aprueba (external_reference membresia-<id>).
+  res.json({ ok: true });
+}));
+
 // ---------- catalog ----------
 app.get('/api/flowers', asyncH(async (req, res) => {
   const { rows } = await pool.query(

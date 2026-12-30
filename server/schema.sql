@@ -432,3 +432,20 @@ UPDATE flowers SET photo_url = '' WHERE name = 'Margarita' AND photo_url = '/gal
 -- (quedan Girasol full sun y Girasol Vicent, las que mandó el dueño).
 UPDATE flowers SET show_in_catalog = FALSE WHERE name IN ('Margarita', 'Girasol');
 UPDATE flowers SET photo_url = '/gallery/girasoles.jpg' WHERE name = 'Girasol' AND (photo_url IS NULL OR photo_url = '');
+
+-- Membresías VeMe: registro dentro de la app, pago por la app.
+CREATE TABLE IF NOT EXISTS memberships (
+  id SERIAL PRIMARY KEY,
+  name TEXT NOT NULL,
+  phone TEXT NOT NULL,
+  address TEXT NOT NULL DEFAULT '',
+  plan TEXT NOT NULL CHECK (plan IN ('plus','premium','exclusivo')),
+  price NUMERIC(12,2) NOT NULL,
+  discount_pct INTEGER NOT NULL DEFAULT 10,
+  status TEXT NOT NULL DEFAULT 'pendiente_pago'
+    CHECK (status IN ('pendiente_pago','activa','pausada','cancelada')),
+  payment_ref TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  paid_at TIMESTAMPTZ
+);
+ALTER TABLE memberships ADD COLUMN IF NOT EXISTS client_id INTEGER REFERENCES clients(id);
